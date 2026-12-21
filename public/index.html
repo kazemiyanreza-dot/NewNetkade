@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b32">
+  <title>نتکده | سیستم حسابداری</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="loginView" class="login-wrap hidden">
+    <form id="loginForm" class="login-card">
+      <div class="brand-mark">ن</div>
+      <p class="eyebrow">NETKADE BUSINESS SUITE</p>
+      <h1>ورود به نتکده</h1>
+      <p class="muted">برای ورود به پنل حسابداری، اطلاعات کاربری را وارد کنید.</p>
+      <label>نام کاربری<input name="username" autocomplete="username" required></label>
+      <label>رمز عبور<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary full" type="submit">ورود به سیستم</button>
+      <p id="loginError" class="error"></p>
+    </form>
+  </div>
+
+  <div id="appView" class="app-shell hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><div class="brand-mark">ن</div><div><strong>نتکده</strong><small>مدیریت مالی و عملیات</small></div></div>
+      <div class="side-caption">میز کار</div>
+      <nav>
+        <button class="nav-item active" data-page="dashboard"><span>▦</span> داشبورد</button>
+        <button class="nav-item" data-page="customers"><span>♙</span> مشتریان</button>
+        <button class="nav-item" data-page="projects"><span>⌂</span> پروژه‌های فیبر</button>
+        <button class="nav-item" data-page="finance"><span>⇄</span> امور مالی</button>
+        <button class="nav-item" data-page="inventory"><span>▤</span> انبار و کالا</button>
+        <button class="nav-item" data-page="team"><span>♧</span> همکاران و اکیپ‌ها</button>
+        <button class="nav-item" data-page="reports"><span>▥</span> گزارش‌ها</button>
+      </nav>
+      <div class="sidebar-bottom"><div class="secure-note">● اتصال امن پنل</div><button id="logoutBtn" class="logout">خروج از حساب ↗</button></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar"><button id="menuBtn" class="menu-btn" aria-label="باز کردن منو">☰</button><div><div class="top-kicker">پنل مدیریت نتکده</div><h2 id="pageTitle">داشبورد</h2></div><div class="top-user"><div class="avatar">م</div><div><strong id="userName">مدیر سیستم</strong><small>مدیریت مجموعه</small></div></div></header>
+      <section id="notice" class="notice hidden"></section>
+      <section id="pageContent" class="content"></section>
+      <footer>نتکده <span>•</span> سامانه مدیریت مالی و پروژه‌ها</footer>
+    </main>
+  </div>
+
+  <dialog id="recordDialog" class="record-dialog">
+    <form id="recordForm" method="dialog">
+      <div class="dialog-head"><h3 id="dialogTitle">ثبت اطلاعات</h3><button type="button" class="icon-btn" id="closeDialog">×</button></div>
+      <div id="dialogFields" class="form-grid"></div>
+      <div class="dialog-actions"><button type="button" class="btn ghost" id="cancelDialog">انصراف</button><button class="btn primary" type="submit">ذخیره اطلاعات</button></div>
+    </form>
+  </dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>
