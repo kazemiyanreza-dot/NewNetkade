@@ -1,0 +1,151 @@
+/* Dashboard + Reports pages */
+"use strict";
+
+function statCard(label, value, foot, icon = "◈", cls = "") {
+  return `<div class="stat-card"><div class="stat-top"><span>${esc(label)}</span><span class="stat-icon">${icon}</span></div>
+    <div class="stat-value ${cls}">${value}</div><div class="stat-foot">${esc(foot || "")}</div></div>`;
+}
+
+PAGES.dashboard = async () => {
+  const d = await GET("/api/dashboard");
+  const f = d.financial;
+  const inv = d.inventory;
+  let html = `<div class="page-heading"><div><h3>نمای کلی امروز</h3><p>تاریخ امروز: ${faDate(d.date)} • ${state.user.isAdmin ? "شما به همه بخش‌ها دسترسی دارید." : "دسترسی‌های شما بر اساس مجوزهای تعیین‌شده است."}</p></div>
+    <div class="head-actions">${can("tasks.manage") ? `<button class="btn primary" data-action="new-task">+ وظیفه جدید</button>` : ""}${can("customers.manage") ? `<button class="btn ghost" data-action="new-customer">+ مشتری جدید</button>` : ""}</div></div>`;
+
+  html += `<div class="stats-grid">
+    ${statCard("مشتریان فعال", faDigits(d.customers), "پرونده‌های قابل مشاهده شما", "♙")}
+    ${statCard("پروژه‌های فعال", faDigits(d.activeProjects), `${faDigits(d.archivedProjects)} بایگانی‌شده • ${faDigits(d.projects)} کل`, "⌂")}
+    ${statCard("وظایف باز من", faDigits(d.myOpenTasks), `${faDigits(d.tasks.overdue)} مورد معوق در ${d.tasks.scope === "all" ? "کل مجموعه" : "کارتابل شما"}`, "✉")}
+    ${f ? statCard("مطالبات از مشتریان", money(f.receivables), `کل فروش ${money(f.invoiced)}`, "⇄") : statCard("گردش مالی", "—", "دسترسی به بخش مالی ندارید", "⇄")}
+  </div>`;
+
+  if (f) {
+    html += `<div class="stats-grid">
+      ${statCard("دریافتی این ماه", money(f.receivedThisMonth), "وجه Received شده از مشتریان", "↓")}
+      ${statCard("پرداختی این ماه", money(f.paidThisMonth), "پرداخت به پیمانکاران و تأمین‌کنندگان", "↑")}
+      ${statCard("وظایف در حال انجام", faDigits(d.tasks.inProgress), `${faDigits(d.tasks.pending)} مورد در انتظار/جدید`, "◔")}
+      ${statCard("واحدهای کم‌موجودی", inv ? faDigits(inv.lowStock) : "—", inv ? `ارزش تقریبی انبار: ${money(inv.stockValue)}` : "دسترسی انبار ندارید", "▤")}
+    </div>`;
+  }
+
+  html += `<div class="two-col">
+    <div class="panel"><div class="panel-head"><h4>آخرین وظایف من</h4><button class="btn sm ghost" data-action="goto" data-page="inbox">مشاهده کارتابل</button></div>`;
+  if (d.myRecentTasks && d.myRecentTasks.length) {
+    html += `<div class="table-wrap"><table class="data-table"><thead><tr><th>عنوان</th><th>مشتری / پروژه</th><th>اولویت</th><th>مهلت</th><th>وضعیت</th></tr></thead><tbody>` +
+      d.myRecentTasks.map((t) => `<tr class="clickable" data-action="open-task" data-id="${t.id}">
+        <td class="wrap"><b>${esc(t.title)}</b></td>
+        <td>${esc(t.customer_name || "—")} / ${esc(t.project_title || "—")}</td>
+        <td>${pill(LABELS.priority[t.priority] || t.priority, LABELS.priorityClass[t.priority])}</td>
+        <td>${faDate(t.due_date)}</td><td>${taskStatusPill(t.status)}</td></tr>`).join("") + `</tbody></table></div>`;
+  } else html += `<div class="muted">وظیفه‌ای برای شما ثبت نشده است.</div>`;
+  html += `</div>`;
+
+  html += `<div class="panel"><div class="panel-head"><h4>دسترسی سریع</h4></div><div class="quick-grid">
+    ${can("finance.manage") ? `<button class="quick-action" data-action="new-invoice" data-type="proforma"><b>پیش‌فاکتور جدید</b><small>ثبت پیش‌فاکتور بدون اثر انبار و بدهی</small></button>` : ""}
+    ${can("finance.manage") ? `<button class="quick-action" data-action="new-invoice" data-type="sales"><b>فاکتور فروش جدید</b><small>صدور فاکتور، کاهش انبار و ثبت بدهی</small></button>` : ""}
+    ${can("finance.manage") ? `<button class="quick-action" data-action="new-payment" data-dir="in"><b>ثبت دریافت</b><small>دریافت وجه از مشتری (نقد، چک، کارت...)</small></button>` : ""}
+    ${can("finance.manage") ? `<button class="quick-action" data-action="new-payment" data-dir="out"><b>ثبت پرداخت</b><small>پرداخت به پیمانکار یا تأمین‌کننده</small></button>` : ""}
+    ${can("projects.manage") ? `<button class="quick-action" data-action="new-project"><b>پروژه جدید</b><small>ایجاد پروژه و اتصال مشتریان و تیم</small></button>` : ""}
+    ${can("inventory.manage") ? `<button class="quick-action" data-action="new-product"><b>کالا / خدمت جدید</b><small>تعریف کالا یا خدمت در انبار</small></button>` : ""}
+  </div></div></div>`;
+
+  if (f && f.recentPayments && f.recentPayments.length) {
+    html += `<div class="panel"><div class="panel-head"><h4>آخرین اسناد مالی</h4><button class="btn sm ghost" data-action="goto" data-page="finance" data-tab="payments">مشاهده همه</button></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>تاریخ</th><th>نوع</th><th>طرف حساب</th><th>روش</th><th>مبلغ</th><th>توضیحات</th></tr></thead><tbody>` +
+      f.recentPayments.map((p) => `<tr><td>${faDate(p.payment_date)}</td><td>${p.direction === "in" ? pill("دریافت", "good") : pill("پرداخت", "bad")}</td>
+        <td>${esc(p.customer_name || p.person_name || "—")}</td><td>${esc(LABELS.method[p.method] || p.method)}</td><td>${money(p.amount)}</td><td class="wrap">${esc(p.description || "—")}</td></tr>`).join("") + `</tbody></table></div></div>`;
+  }
+  return html;
+};
+
+ACTIONS["goto"] = (el) => {
+  if (el.dataset.page === "finance" && el.dataset.tab) state.financeTab = el.dataset.tab;
+  if (el.dataset.page === "projects") state.projectView = null;
+  navigate(el.dataset.page);
+};
+
+/* --------------------------------- Reports --------------------------------- */
+PAGES.reports = async () => {
+  const qs = new URLSearchParams();
+  if (state.reportRange.from) qs.set("from", state.reportRange.from);
+  if (state.reportRange.to) qs.set("to", state.reportRange.to);
+  const [r, ts] = await Promise.all([
+    GET(`/api/reports/summary?${qs.toString()}`),
+    GET(`/api/tasks/report/stats?${qs.toString()}`).catch(() => null)
+  ]);
+  const f = r.financial;
+  const rangeLabel = (r.from || r.to) ? `بازه ${r.from ? faDate(r.from) : "ابتدا"} تا ${r.to ? faDate(r.to) : "اکنون"}` : "کل دوره‌ها";
+  let html = `<div class="page-heading"><div><h3>گزارش‌های مدیریتی</h3><p>${rangeLabel} • گزارش‌های مالی، سود پروژه‌ها، بدهی مشتریان، انبار و عملکرد کارکنان</p></div></div>
+  <form id="reportFilter" class="toolbar">
+    <label class="muted">از تاریخ</label><input type="date" name="from" value="${esc(state.reportRange.from)}">
+    <label class="muted">تا تاریخ</label><input type="date" name="to" value="${esc(state.reportRange.to)}">
+    <button class="btn primary" type="submit">اعمال فیلتر</button>
+    <button class="btn ghost" type="button" id="reportClear">حذف فیلتر</button>
+  </form>`;
+
+  html += `<div class="stats-grid">
+    ${statCard("فروش (فاکتور صادرشده)", money(f.invoiced), `${faDigits(f.invoiceCount)} فاکتور در بازه`, "⇄")}
+    ${statCard("دریافتی", money(f.received), "وجه Received شده در بازه", "↓")}
+    ${statCard("پرداختی", money(f.paidOut), "پرداخت به اشخاص در بازه", "↑")}
+    ${statCard("خالص جریان نقدی", money(f.netCash), `کل مطالبات تاکنون: ${money(f.receivablesAllTime)}`, "◈")}
+  </div>`;
+
+  html += `<div class="two-col"><div class="panel"><div class="panel-head"><h4>روند ۶ ماه اخیر</h4><span>فروش / دریافت / پرداخت</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>ماه</th><th>فروش</th><th>دریافتی</th><th>پرداختی</th></tr></thead><tbody>` +
+    f.monthly.map((m) => `<tr><td>${faDigits(m.month)}</td><td>${money(m.invoiced)}</td><td class="balance-positive">${money(m.received)}</td><td>${money(m.paidOut)}</td></tr>`).join("") +
+    `</tbody></table></div></div>
+    <div class="panel"><div class="panel-head"><h4>تفکیک روش‌های پرداخت</h4><span>در بازه انتخابی</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>روش</th><th>نوع</th><th>تعداد</th><th>مبلغ</th></tr></thead><tbody>` +
+    (f.byMethod.length ? f.byMethod.map((m) => `<tr><td>${esc(LABELS.method[m.method] || m.method)}</td><td>${m.direction === "in" ? pill("دریافت", "good") : pill("پرداخت", "bad")}</td><td>${faDigits(m.count)}</td><td>${money(m.total)}</td></tr>`).join("") : emptyRow(4)) +
+    `</tbody></table></div></div></div>`;
+
+  html += `<div class="panel"><div class="panel-head"><h4>سودآوری پروژه‌ها</h4><span>فروش − پرداخت‌های پروژه − بهای تمام‌شده کالای فروش‌رفته</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>کد</th><th>پروژه</th><th>مسئول</th><th>وضعیت</th><th>فروش</th><th>دریافتی</th><th>پرداختی پروژه</th><th>بهای کالا</th><th>سود</th></tr></thead><tbody>` +
+    (r.projects.length ? r.projects.map((p) => `<tr><td>${esc(p.code || "—")}</td><td class="wrap"><b>${esc(p.title)}</b></td><td>${esc(p.manager_name || "—")}</td><td>${projectStatusPill(p)}</td>
+      <td>${money(p.revenue)}</td><td>${money(p.collected)}</td><td>${money(p.out_payments)}</td><td>${money(p.cogs)}</td><td class="${p.profit >= 0 ? "balance-positive" : "balance-negative"}"><b>${money(p.profit)}</b></td></tr>`).join("") : emptyRow(9)) +
+    `</tbody></table></div></div>`;
+
+  html += `<div class="two-col"><div class="panel"><div class="panel-head"><h4>بدهی مشتریان (مانده حساب)</h4><span>فاکتورهای فروش منهای دریافتی معتبر</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>مشتری</th><th>تلفن</th><th>فروش</th><th>دریافتی</th><th>مانده</th></tr></thead><tbody>` +
+    (r.customers.length ? r.customers.map((c) => `<tr><td class="wrap">${esc(c.full_name)}</td><td>${esc(c.phone || "—")}</td><td>${money(c.invoiced)}</td><td>${money(c.received)}</td><td class="${c.balance > 0 ? "balance-negative" : "balance-positive"}"><b>${money(c.balance)}</b></td></tr>`).join("") : emptyRow(5, "همه مشتریان تسویه هستند.")) +
+    `</tbody></table></div></div>
+    <div class="panel"><div class="panel-head"><h4>وضعیت انبار</h4><span>موجودی و ارزش ریالی</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>کالا / خدمت</th><th>واحد</th><th>موجودی</th><th>حداقل</th><th>قیمت خرید</th><th>ارزش موجودی</th></tr></thead><tbody>` +
+    (r.inventory.length ? r.inventory.map((p) => `<tr><td class="wrap">${esc(p.name)} ${p.low_stock ? pill("کم‌موجود", "bad") : ""}</td><td>${esc(p.unit_title || "—")}</td><td>${fmt(p.stock)}</td><td>${fmt(p.min_stock)}</td><td>${money(p.purchase_price)}</td><td>${money(p.stock_value)}</td></tr>`).join("") : emptyRow(6)) +
+    `</tbody></table></div></div></div>`;
+
+  if (ts) {
+    html += `<div class="panel"><div class="panel-head"><h4>عملکرد کارکنان در وظایف</h4><span>${rangeLabel}</span></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>کارمند</th><th>وظایف باز</th><th>در حال انجام</th><th>انجام‌شده</th><th>معوق</th><th>مجموع زمان صرف‌شده</th><th>میانگین زمان هر وظیفه</th></tr></thead><tbody>` +
+      ts.staff.map((s) => `<tr><td><b>${esc(s.full_name)}</b></td><td>${faDigits(s.open_count)}</td><td>${faDigits(s.in_progress_count)}</td><td>${faDigits(s.done_count)}</td><td>${s.overdue_count ? pill(faDigits(s.overdue_count), "bad") : faDigits(0)}</td><td>${formatDuration(s.total_seconds)}</td><td>${formatDuration(s.avg_seconds)}</td></tr>`).join("") +
+      `</tbody></table></div>
+      <div class="panel-head" style="margin-top:18px"><h4>زمان‌گیرترین وظایف</h4><span>۱۰ مورد نخست</span></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>وظیفه</th><th>مجری</th><th>پروژه</th><th>وضعیت</th><th>زمان صرف‌شده</th></tr></thead><tbody>` +
+      (ts.slowest.length ? ts.slowest.map((t) => `<tr><td class="wrap">${esc(t.title)}</td><td>${esc(t.assignee_name)}</td><td>${esc(t.project_title || "—")}</td><td>${taskStatusPill(t.status)}</td><td>${formatDuration(t.seconds)}</td></tr>`).join("") : emptyRow(5, "هنوز زمان‌سنجی ثبت نشده است.")) +
+      `</tbody></table></div></div>`;
+  }
+  setTimeout(() => {
+    const form = $("#reportFilter");
+    if (form) {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        state.reportRange = { from: String(fd.get("from") || ""), to: String(fd.get("to") || "") };
+        renderPage();
+      });
+      $("#reportClear").addEventListener("click", () => { state.reportRange = { from: "", to: "" }; renderPage(); });
+    }
+  }, 0);
+  return html;
+};
+
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(num(seconds)));
+  if (s < 60) return `${faDigits(s)} ثانیه`;
+  const totalMin = Math.floor(s / 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0) return `${faDigits(h)} ساعت و ${faDigits(m)} دقیقه`;
+  return `${faDigits(m)} دقیقه`;
+}
