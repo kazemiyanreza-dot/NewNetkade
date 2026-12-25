@@ -31,13 +31,21 @@ router.get("/api/persons", authRequired, requirePerm("persons.manage"), asyncRou
   if (q) { where.push("(p.full_name LIKE ? OR p.phone LIKE ? OR p.representative_name LIKE ?)"); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   const [rows] = await getPool().query(
     `SELECT p.*,
-       (SELECT COUNT(*) FROM customers c WHERE c.marketer_id = p.id) AS customers_count
+       (SELECT COUNT(*) FROM customers c WHERE c.marketer_id = p.id) AS customers_count,
+       COALESCE((SELECT SUM(pi.total) FROM purchase_invoices pi WHERE pi.supplier_id = p.id), 0) AS purchases_total,
+       COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.person_id = p.id AND pay.direction = 'out'
+         AND pay.voided_at IS NULL AND (pay.method <> 'cheque' OR pay.cheque_status IS NULL OR pay.cheque_status <> 'returned')), 0) AS paid_total
      FROM persons p
      ${where.length ? "WHERE " + where.join(" AND ") : ""}
      ORDER BY p.id DESC`,
     params
   );
-  res.json(rows);
+  res.json(rows.map((r) => {
+    const purchasesTotal = Number(r.purchases_total || 0);
+    const paidTotal = Number(r.paid_total || 0);
+    // Positive means we owe this supplier (purchases are not fully paid yet)
+    return { ...r, purchases_total: purchasesTotal, paid_total: paidTotal, our_debt: Number(r.is_supplier) ? purchasesTotal - paidTotal : 0 };
+  }));
 }));
 
 router.get("/api/persons/:id", authRequired, requirePerm("persons.manage"), asyncRoute(async (req, res) => {
@@ -70,13 +78,45 @@ router.get("/api/persons/:id", authRequired, requirePerm("persons.manage"), asyn
     [id]
   );
   const totalReceived = customers.reduce((sum, c) => sum + Number(c.received_in_range || 0), 0);
+
+  // Supplier ledger: purchase invoices (what we bought) vs valid out payments (what we paid)
+  let supplier = null;
+  if (Number(person.is_supplier)) {
+    const [[purchases]] = await pool.execute(
+      "SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS count FROM purchase_invoices WHERE supplier_id = ?", [id]
+    );
+    const [[paid]] = await pool.execute(
+      `SELECT COALESCE(SUM(pay.amount),0) AS total FROM payments pay WHERE pay.person_id = ? AND pay.direction = 'out'
+         AND pay.voided_at IS NULL AND (pay.method <> 'cheque' OR pay.cheque_status IS NULL OR pay.cheque_status <> 'returned')`, [id]
+    );
+    const [purchaseInvoices] = await pool.execute(
+      `SELECT pi.id, pi.number, pi.invoice_date, pi.total, pi.notes,
+         (SELECT COUNT(*) FROM purchase_items pii WHERE pii.purchase_invoice_id = pi.id) AS items_count
+       FROM purchase_invoices pi WHERE pi.supplier_id = ? ORDER BY pi.invoice_date DESC, pi.id DESC LIMIT 100`, [id]
+    );
+    const [supplierPayments] = await pool.execute(
+      `SELECT pay.id, pay.payment_date, pay.amount, pay.method, pay.cheque_status, pay.description
+       FROM payments pay WHERE pay.person_id = ? AND pay.direction = 'out' AND pay.voided_at IS NULL
+       ORDER BY pay.payment_date DESC, pay.id DESC LIMIT 100`, [id]
+    );
+    const purchasesTotal = Number(purchases.total || 0);
+    const paidTotal = Number(paid.total || 0);
+    supplier = {
+      purchasesTotal, paidTotal,
+      balance: paidTotal - purchasesTotal, // negative => we owe this supplier
+      invoices: purchaseInvoices.map((x) => ({ ...x, total: Number(x.total || 0), items_count: Number(x.items_count || 0) })),
+      payments: supplierPayments.map((x) => ({ ...x, amount: Number(x.amount || 0) }))
+    };
+  }
+
   res.json({
     person,
     report: {
       from, to,
       totalReceived,
       allTimeReceived: Number(allTime[0].total || 0),
-      customers: customers.map((c) => ({ ...c, balance: Number(c.invoiced_total || 0) - Number(c.received_total || 0) }))
+      customers: customers.map((c) => ({ ...c, balance: Number(c.invoiced_total || 0) - Number(c.received_total || 0) })),
+      supplier
     }
   });
 }));

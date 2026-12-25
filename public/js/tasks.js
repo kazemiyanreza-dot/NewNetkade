@@ -9,7 +9,7 @@ PAGES.inbox = async () => {
   const scopes = [["inbox", "کارتابل من (ارجاع به من)"], ["sent", "ارجاع‌های من"]];
   if (can("tasks.view_all")) scopes.push(["all", "همه کارتابل‌ها"]);
   let html = `<div class="page-heading"><div><h3>کارتابل و وظایف</h3><p>ارجاع کار به همکاران، پیگیری وضعیت، زمان‌سنجی و بازبینی انجام کار</p></div>
-    <div class="head-actions">${can("tasks.manage") ? `<button class="btn primary" data-action="new-task">+ وظیفه جدید</button>` : ""}</div></div>
+    <div class="head-actions"><button class="btn ghost" data-action="export-excel" data-type="tasks" data-scope="${esc(f.scope)}" data-status="${esc(f.status)}">خروجی اکسل</button>${can("tasks.manage") ? `<button class="btn primary" data-action="new-task">+ وظیفه جدید</button>` : ""}</div></div>
   <div class="tabs">${scopes.map(([k, l]) => `<button class="tab ${f.scope === k ? "active" : ""}" data-action="task-scope" data-scope="${k}">${esc(l)}</button>`).join("")}</div>
   <form class="toolbar" id="taskFilterForm">
     <select name="status">
@@ -64,7 +64,7 @@ async function openNewTaskModal(presetProjectId = null, presetCustomerId = null)
     <label class="field wide">شرح وظیفه *<textarea name="description" required maxlength="2000"></textarea></label>
     <label class="field">ارجاع به *<select name="assigneeId" required>${optionsFrom(users, "id", "full_name", "", "انتخاب کاربر")}</select></label>
     <label class="field">اولویت<select name="priority">${opt("low", "کم")}${opt("normal", "عادی", "normal")}${opt("high", "زیاد")}${opt("urgent", "فوری")}</select></label>
-    <label class="field">مهلت انجام<input type="date" name="dueDate"></label>
+    <label class="field">مهلت انجام (شمسی)${jInput("dueDate", "")}</label>
     <label class="field">مشتری مرتبط (اختیاری)<select name="customerId">${optionsFrom(customers, "id", "full_name", presetCustomerId, "بدون مشتری")}</select></label>
     <label class="field wide">پروژه مرتبط (اختیاری)<select name="projectId">${opt("", "بدون پروژه", "")}${projects.map((p) => opt(p.id, `${p.title}${p.code ? ` (${p.code})` : ""}`, presetProjectId)).join("")}</select></label>
   </div>`;

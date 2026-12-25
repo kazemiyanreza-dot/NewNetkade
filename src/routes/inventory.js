@@ -180,14 +180,16 @@ router.get("/api/inventory/movements", authRequired, requireAnyPerm(["inventory.
   if (req.query.from) { where.push("sm.movement_date >= ?"); params.push(parseDate(req.query.from, { label: "از تاریخ" })); }
   if (req.query.to) { where.push("sm.movement_date <= ?"); params.push(parseDate(req.query.to, { label: "تا تاریخ" })); }
   const [rows] = await pool.query(
-    `SELECT sm.id, sm.product_id, sm.project_id, sm.invoice_id, sm.person_id, sm.movement_type, sm.quantity, sm.unit_cost,
+    `SELECT sm.id, sm.product_id, sm.project_id, sm.invoice_id, sm.purchase_id, sm.person_id, sm.movement_type, sm.quantity, sm.unit_cost,
        sm.description, sm.movement_date, sm.created_at, sm.reference_type,
        pr.name AS product_name, pr.unit AS product_unit, pj.title AS project_title, inv.number AS invoice_number,
+       pinv.number AS purchase_number,
        pe.full_name AS person_name, u.full_name AS created_by_name
      FROM stock_movements sm
      JOIN products pr ON pr.id = sm.product_id
      LEFT JOIN projects pj ON pj.id = sm.project_id
      LEFT JOIN invoices inv ON inv.id = sm.invoice_id
+     LEFT JOIN purchase_invoices pinv ON pinv.id = sm.purchase_id
      LEFT JOIN persons pe ON pe.id = sm.person_id
      LEFT JOIN users u ON u.id = sm.created_by
      ${where.length ? "WHERE " + where.join(" AND ") : ""}

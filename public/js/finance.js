@@ -31,7 +31,7 @@ ACTIONS["finance-tab"] = (el) => { state.financeTab = el.dataset.tab; renderPage
 async function renderInvoiceList(body, docType) {
   const isSales = docType === "sales";
   const actions = $("#financeActions");
-  if (actions && can("finance.manage")) actions.innerHTML = `<button class="btn primary" data-action="new-invoice" data-type="${docType}">+ ${isSales ? "فاکتور فروش جدید" : "پیش‌فاکتور جدید"}</button>`;
+  if (actions) actions.innerHTML = `${can("finance.manage") ? `<button class="btn primary" data-action="new-invoice" data-type="${docType}">+ ${isSales ? "فاکتور فروش جدید" : "پیش‌فاکتور جدید"}</button>` : ""}<button class="btn ghost" data-action="export-excel" data-type="invoices" data-doc-type="${docType}">خروجی اکسل</button>`;
   const rows = await GET(`/api/invoices?docType=${docType}`);
   let html = `<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>شماره</th><th>مشتری</th><th>پروژه</th><th>تاریخ</th><th>جمع کل</th>${isSales ? "<th>دریافتی</th><th>مانده</th>" : ""}<th>وضعیت</th><th>ثبت‌کننده</th><th>عملیات</th></tr></thead><tbody>`;
   if (!rows.length) html += emptyRow(isSales ? 10 : 8, isSales ? "فاکتور فروشی ثبت نشده است." : "پیش‌فاکتوری ثبت نشده است.");
@@ -78,7 +78,7 @@ async function openInvoiceForm({ docType, existing = null, presetCustomerId = nu
   const html = `<div class="form-grid three">
       <label class="field">مشتری *<select name="customerId" id="invCustomer" required>${optionsFrom(customers, "id", "full_name", customerId, "انتخاب مشتری")}</select></label>
       <label class="field">پروژه مرتبط (اختیاری)<select name="projectId" id="invProject">${opt("", "بدون پروژه", invoice ? invoice.project_id || "" : "")}${projects.map((p) => opt(p.id, `${p.title}${p.code ? ` (${p.code})` : ""}`, invoice ? invoice.project_id : "")).join("")}</select></label>
-      <label class="field">تاریخ فاکتور *<input type="date" name="invoiceDate" required value="${esc(invoice ? invoice.invoice_date : todayStr())}"></label>
+      <label class="field">تاریخ فاکتور (شمسی) *${jInput("invoiceDate", invoice ? invoice.invoice_date : todayStr(), "required")}</label>
       <label class="field">تخفیف کل فاکتور (تومان)<input type="number" step="0.01" min="0" name="discount" id="invDiscount" value="${invoice ? invoice.discount : 0}"></label>
       <label class="field" style="grid-column:span 2">توضیحات<input type="text" name="notes" maxlength="500" value="${esc(invoice ? invoice.notes || "" : "")}"></label>
     </div>
@@ -260,18 +260,42 @@ async function openInvoiceDetail(id) {
 /* --------------------------------- Payments --------------------------------- */
 async function renderPaymentsTab(body) {
   const actions = $("#financeActions");
-  if (actions && can("finance.manage")) actions.innerHTML = `<button class="btn primary" data-action="new-payment" data-dir="in">+ ثبت دریافت</button><button class="btn ghost" data-action="new-payment" data-dir="out">+ ثبت پرداخت</button>`;
-  const qs = new URLSearchParams();
-  if (state.paymentDirFilter) qs.set("direction", state.paymentDirFilter);
-  const rows = await GET(`/api/payments?${qs.toString()}`);
   const canManage = can("finance.manage");
-  let html = `<form class="toolbar" id="payFilterForm">
-      <select name="direction">${opt("", "همه اسناد (دریافت و پرداخت)", state.paymentDirFilter)}${opt("in", "فقط دریافت‌ها", state.paymentDirFilter)}${opt("out", "فقط پرداخت‌ها", state.paymentDirFilter)}</select>
-      <button class="btn ghost" type="submit">فیلتر</button>
-      <span class="muted">چک برگشتی و اسناد ابطال‌شده در مانده حساب و سود پروژه لحاظ نمی‌شوند.</span>
+  const f = state.paymentFilters;
+  if (actions) actions.innerHTML = `${canManage ? `<button class="btn primary" data-action="new-payment" data-dir="in">+ ثبت دریافت</button><button class="btn ghost" data-action="new-payment" data-dir="out">+ ثبت پرداخت</button>` : ""}<button class="btn ghost" data-action="export-excel" data-type="payments" data-direction="${esc(f.direction)}" data-category-id="${esc(f.categoryId)}" data-account-id="${esc(f.accountId)}" data-from="${esc(f.from)}" data-to="${esc(f.to)}">خروجی اکسل</button>${canManage ? `<button class="btn ghost" data-action="manage-accounts">حساب‌ها</button><button class="btn ghost" data-action="manage-payment-categories">دسته‌بندی‌ها</button>` : ""}`;
+  const qs = new URLSearchParams();
+  if (f.direction) qs.set("direction", f.direction);
+  if (f.categoryId) qs.set("categoryId", f.categoryId);
+  if (f.accountId) qs.set("accountId", f.accountId);
+  if (f.from) qs.set("from", f.from);
+  if (f.to) qs.set("to", f.to);
+  const [rows, stats, categories, accounts] = await Promise.all([
+    GET(`/api/payments?${qs.toString()}`),
+    GET("/api/payments/stats").catch(() => null),
+    GET("/api/payment-categories").catch(() => []),
+    GET("/api/accounts").catch(() => [])
+  ]);
+  let html = "";
+  if (stats) {
+    html += `<div class="mini-stats">
+      <div class="mini-stat"><small>کل دریافت‌های معتبر (وصول‌شده)</small><b class="balance-positive">${money(stats.receivedTotal)}</b></div>
+      <div class="mini-stat"><small>کل پرداخت‌های معتبر</small><b>${money(stats.paidTotal)}</b></div>
+      <div class="mini-stat"><small>خالص جریان نقدی</small>${balanceHtml(stats.netCash)}</div>
+      <div class="mini-stat"><small>چک‌های در انتظار وصول (دریافتی ${faDigits(stats.pendingChequeInCount)} فقره / پرداختی ${faDigits(stats.pendingChequeOutCount)} فقره)</small><b class="sm" style="font-size:12px">${money(stats.pendingChequeIn)} / ${money(stats.pendingChequeOut)}</b></div>
+    </div>`;
+  }
+  html += `<form class="toolbar" id="payFilterForm">
+      <select name="direction">${opt("", "همه اسناد (دریافت و پرداخت)", f.direction)}${opt("in", "فقط دریافت‌ها", f.direction)}${opt("out", "فقط پرداخت‌ها", f.direction)}</select>
+      <select name="categoryId">${opt("", "همه دسته‌بندی‌ها", f.categoryId)}${categories.map((c) => opt(c.id, c.title, f.categoryId)).join("")}</select>
+      <select name="accountId">${opt("", "همه حساب‌ها", f.accountId)}${accounts.map((a) => opt(a.id, `${a.title} — ${LABELS.accountType[a.account_type] || a.account_type}`, f.accountId)).join("")}</select>
+      <label class="muted">از تاریخ</label>${jInput("from", f.from, 'style="width:118px"')}
+      <label class="muted">تا تاریخ</label>${jInput("to", f.to, 'style="width:118px"')}
+      <button class="btn primary sm" type="submit">اعمال فیلتر</button>
+      <button class="btn ghost sm" type="button" id="payFilterClear">حذف فیلتر</button>
     </form>
-    <div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>تاریخ</th><th>نوع</th><th>طرف حساب</th><th>پروژه</th><th>فاکتور</th><th>روش</th><th>مبلغ</th><th>وضعیت چک</th><th>توضیحات</th><th>ثبت‌کننده</th>${canManage ? "<th>عملیات</th>" : ""}</tr></thead><tbody>`;
-  if (!rows.length) html += emptyRow(canManage ? 11 : 10, "سند مالی ثبت نشده است.");
+    <div class="alert info">چک برگشتی و اسناد ابطال‌شده در مانده حساب و سود پروژه لحاظ نمی‌شوند. منفی قرمز یعنی ما به طرف حساب بدهکاریم.</div>
+    <div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>تاریخ</th><th>نوع</th><th>طرف حساب</th><th>پروژه</th><th>فاکتور</th><th>روش</th><th>دسته‌بندی</th><th>حساب</th><th>مبلغ</th><th>وضعیت چک</th><th>توضیحات</th><th>ثبت‌کننده</th>${canManage ? "<th>عملیات</th>" : ""}</tr></thead><tbody>`;
+  if (!rows.length) html += emptyRow(canManage ? 13 : 12, "سند مالی ثبت نشده است.");
   for (const p of rows) {
     const voided = Boolean(p.voided_at);
     html += `<tr>
@@ -280,7 +304,8 @@ async function renderPaymentsTab(body) {
       <td class="wrap">${esc(p.direction === "in" ? p.customer_name || "—" : p.person_name || "—")}</td>
       <td>${esc(p.project_title || "—")}</td><td>${esc(p.invoice_number || "—")}</td>
       <td>${esc(LABELS.method[p.method] || p.method)}${p.method === "cheque" ? `<br><small class="muted">چک ${esc(p.cheque_number || "")} • سررسید ${faDate(p.cheque_due_date)}</small>` : ""}</td>
-      <td><b>${money(p.amount)}</b>${voided ? ` ${pill("ابطال‌شده", "bad")}` : ""}</td>
+      <td>${esc(p.category_title || "—")}</td><td>${esc(p.account_title || "—")}</td>
+      <td><b>${p.direction === "out" ? `−${money(p.amount)}` : money(p.amount)}</b>${voided ? ` ${pill("ابطال‌شده", "bad")}` : ""}</td>
       <td>${p.method === "cheque" ? (canManage && !voided ? `<select data-change="cheque-status" data-id="${p.id}">${opt("pending", "در انتظار وصول", p.cheque_status)}${opt("cashed", "وصول‌شده", p.cheque_status)}${opt("returned", "برگشتی", p.cheque_status)}</select>` : pill(LABELS.chequeStatus[p.cheque_status] || "—", LABELS.chequeClass[p.cheque_status])) : "—"}</td>
       <td class="wrap">${esc(p.description || "—")}${voided ? `<br><small class="muted">ابطال توسط ${esc(p.voided_by_name || "—")}</small>` : ""}</td>
       <td>${esc(p.created_by_name || "—")}</td>
@@ -289,7 +314,67 @@ async function renderPaymentsTab(body) {
   html += `</tbody></table></div></div>`;
   body.innerHTML = html;
   const pf = $("#payFilterForm");
-  if (pf) pf.addEventListener("submit", (e) => { e.preventDefault(); state.paymentDirFilter = String(new FormData(pf).get("direction") || ""); renderPage(); });
+  if (pf) pf.addEventListener("submit", (e) => {
+    e.preventDefault();
+    try {
+      const fd = formDataWithDates(pf);
+      state.paymentFilters = {
+        direction: String(fd.get("direction") || ""), categoryId: String(fd.get("categoryId") || ""),
+        accountId: String(fd.get("accountId") || ""), from: String(fd.get("from") || ""), to: String(fd.get("to") || "")
+      };
+      renderPage();
+    } catch (err) { toast(err.message, "error"); }
+  });
+  const clr = $("#payFilterClear");
+  if (clr) clr.addEventListener("click", () => { state.paymentFilters = { direction: "", categoryId: "", accountId: "", from: "", to: "" }; renderPage(); });
+}
+
+/* ------------------------- accounts & payment categories ------------------------- */
+ACTIONS["manage-accounts"] = () => openAccountsModal();
+async function openAccountsModal() {
+  let list = [];
+  try { list = await GET("/api/accounts"); } catch (e) { return toast(e.message, "error"); }
+  const html = `<div class="alert info">حساب‌ها (صندوق، حساب بانکی، کارت‌خوان) برای تفکیک محل دریافت و پرداخت وجه استفاده می‌شوند.</div>
+    <div class="toolbar"><input type="text" id="newAccountTitle" placeholder="عنوان حساب جدید (مثلاً: حساب بانک ملت)" style="flex:1" maxlength="120">
+      <select id="newAccountType">${Object.entries(LABELS.accountType).map(([k, v]) => opt(k, v, "bank")).join("")}</select>
+      <button type="button" class="btn primary" id="addAccountBtn">افزودن حساب</button></div>
+    <div>${list.length ? list.map((a) => `<div class="list-line"><span><b>${esc(a.title)}</b> ${pill(LABELS.accountType[a.account_type] || a.account_type, "info")} ${Number(a.is_active) ? "" : pill("غیرفعال")}</span></div>`).join("") : `<div class="muted">حسابی ثبت نشده است.</div>`}</div>`;
+  openModal({
+    title: "مدیریت حساب‌های مالی", html,
+    onMount(form) {
+      const add = async () => {
+        const title = form.querySelector("#newAccountTitle").value.trim();
+        if (!title) return toast("عنوان حساب را وارد کنید.", "error");
+        try { await POST("/api/accounts", { title, accountType: form.querySelector("#newAccountType").value }); toast("حساب ثبت شد."); await openAccountsModal(); }
+        catch (e) { toast(e.message, "error"); }
+      };
+      form.querySelector("#addAccountBtn").addEventListener("click", add);
+      form.querySelector("#newAccountTitle").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    }
+  });
+}
+ACTIONS["manage-payment-categories"] = () => openPaymentCategoriesModal();
+async function openPaymentCategoriesModal() {
+  let list = [];
+  try { list = await GET("/api/payment-categories"); } catch (e) { return toast(e.message, "error"); }
+  const html = `<div class="alert info">دسته‌بندی‌ها برای گزارش‌گیری از نوع دریافت‌ها و پرداخت‌ها (مثلاً خرید کالا، دستمزد پیمانکار، فروش و خدمات) استفاده می‌شوند.</div>
+    <div class="toolbar"><input type="text" id="newCatTitle" placeholder="عنوان دسته‌بندی جدید" style="flex:1" maxlength="120">
+      <select id="newCatDir">${Object.entries(LABELS.categoryDirection).map(([k, v]) => opt(k, v, "both")).join("")}</select>
+      <button type="button" class="btn primary" id="addCatBtn">افزودن دسته‌بندی</button></div>
+    <div>${list.length ? list.map((c) => `<div class="list-line"><span><b>${esc(c.title)}</b> ${pill(LABELS.categoryDirection[c.direction] || c.direction, "info")} ${Number(c.is_active) ? "" : pill("غیرفعال")}</span></div>`).join("") : `<div class="muted">دسته‌بندی‌ای ثبت نشده است.</div>`}</div>`;
+  openModal({
+    title: "مدیریت دسته‌بندی‌های دریافت و پرداخت", html,
+    onMount(form) {
+      const add = async () => {
+        const title = form.querySelector("#newCatTitle").value.trim();
+        if (!title) return toast("عنوان دسته‌بندی را وارد کنید.", "error");
+        try { await POST("/api/payment-categories", { title, direction: form.querySelector("#newCatDir").value }); toast("دسته‌بندی ثبت شد."); await openPaymentCategoriesModal(); }
+        catch (e) { toast(e.message, "error"); }
+      };
+      form.querySelector("#addCatBtn").addEventListener("click", add);
+      form.querySelector("#newCatTitle").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    }
+  });
 }
 
 ACTIONS["cheque-status"] = async (el) => {
@@ -305,28 +390,34 @@ ACTIONS["void-payment"] = async (el) => {
 ACTIONS["new-payment"] = (el) => openPaymentForm(el.dataset.dir || "in");
 
 async function openPaymentForm(direction, preset = {}) {
-  let customers = [], persons = [], projects = [], invoices = [];
+  let customers = [], persons = [], projects = [], invoices = [], categories = [], accounts = [];
   try {
-    [customers, persons, projects, invoices] = await Promise.all([
+    [customers, persons, projects, invoices, categories, accounts] = await Promise.all([
       lookup("customers", true).catch(() => []),
       GET("/api/lookups/persons").catch(() => []),
       lookup("projects", true).catch(() => []),
-      GET("/api/lookups/invoices").catch(() => [])
+      GET("/api/lookups/invoices").catch(() => []),
+      GET("/api/payment-categories").catch(() => []),
+      GET("/api/accounts").catch(() => [])
     ]);
   } catch (_) { /* ignore */ }
+  const activeCategories = categories.filter((c) => Number(c.is_active));
+  const activeAccounts = accounts.filter((a) => Number(a.is_active));
   const html = `<div class="form-grid">
       <label class="field">نوع سند<select name="direction" id="payDirection">${opt("in", "دریافت از مشتری", direction)}${opt("out", "پرداخت به شخص (پیمانکار/تأمین‌کننده)", direction)}</select></label>
-      <label class="field">تاریخ سند *<input type="date" name="paymentDate" required value="${todayStr()}"></label>
+      <label class="field">تاریخ سند (شمسی) *${jInput("paymentDate", todayStr(), "required")}</label>
       <label class="field" id="payCustomerField">مشتری *<select name="customerId" id="payCustomer">${optionsFrom(customers, "id", "full_name", preset.customerId || "", "انتخاب مشتری")}</select></label>
       <label class="field hidden" id="payPersonField">شخص (پیمانکار/تأمین‌کننده) *<select name="personId" id="payPerson">${opt("", "انتخاب شخص", "")}${persons.map((p) => { const roles = [p.is_contractor ? "پیمانکار" : "", p.is_supplier ? "تأمین‌کننده" : "", p.is_marketer ? "بازاریاب" : ""].filter(Boolean).join("، "); return opt(p.id, `${p.full_name}${roles ? " (" + roles + ")" : ""}`, ""); }).join("")}</select></label>
       <label class="field">مبلغ (تومان) *<input type="number" name="amount" id="payAmount" step="0.01" min="0.01" required value="${preset.amount || ""}"></label>
       <label class="field">روش پرداخت *<select name="method" id="payMethod">${Object.entries(LABELS.method).map(([k, v]) => opt(k, v, "cash")).join("")}</select></label>
+      <label class="field">دسته‌بندی (اختیاری)<select name="categoryId" id="payCategory">${opt("", "بدون دسته‌بندی", "")}</select></label>
+      <label class="field">حساب مالی (اختیاری)<select name="accountId" id="payAccount">${opt("", "بدون حساب مشخص", "")}${activeAccounts.map((a) => opt(a.id, `${a.title} — ${LABELS.accountType[a.account_type] || a.account_type}`, "")).join("")}</select></label>
       <label class="field" id="payInvoiceField">فاکتور فروش مرتبط (اختیاری)<select name="invoiceId" id="payInvoice">${opt("", "بدون فاکتور مشخص", preset.invoiceId || "")}${invoices.map((i) => opt(i.id, `${i.number} — ${i.customer_name || ""} — مانده ${fmt(i.remaining)} تومان`, preset.invoiceId || "")).join("")}</select></label>
       <label class="field">پروژه مرتبط (اختیاری)<select name="projectId" id="payProject">${opt("", "بدون پروژه", preset.projectId || "")}${projects.map((p) => opt(p.id, `${p.title}${p.code ? ` (${p.code})` : ""}`, preset.projectId || "")).join("")}</select></label>
       <label class="field wide">توضیحات<input type="text" name="description" maxlength="500" placeholder="مثلاً: دریافت بابت فاکتور، پرداخت دستمزد..."></label>
       <div class="field wide hidden" id="chequeFields"><div class="form-grid three">
         <label class="field">شماره چک *<input type="text" name="chequeNumber" maxlength="60"></label>
-        <label class="field">تاریخ سررسید *<input type="date" name="chequeDueDate"></label>
+        <label class="field">تاریخ سررسید (شمسی) *${jInput("chequeDueDate", "")}</label>
         <label class="field">وضعیت چک<select name="chequeStatus">${opt("pending", "در انتظار وصول", "pending")}${opt("cashed", "وصول‌شده")}${opt("returned", "برگشتی")}</select></label>
       </div></div>
     </div>
@@ -338,12 +429,21 @@ async function openPaymentForm(direction, preset = {}) {
       const dirSel = form.querySelector("#payDirection"), custField = form.querySelector("#payCustomerField"), custSel = form.querySelector("#payCustomer");
       const personField = form.querySelector("#payPersonField"), personSel = form.querySelector("#payPerson"), invField = form.querySelector("#payInvoiceField"), invSel = form.querySelector("#payInvoice");
       const methodSel = form.querySelector("#payMethod"), chequeFields = form.querySelector("#chequeFields");
+      const catSel = form.querySelector("#payCategory");
+      const rebuildCategories = () => {
+        const dir = dirSel.value;
+        const current = catSel.value;
+        catSel.innerHTML = opt("", "بدون دسته‌بندی", current) + activeCategories
+          .filter((c) => c.direction === "both" || c.direction === dir)
+          .map((c) => opt(c.id, c.title, current)).join("");
+      };
       const sync = () => {
         const dir = dirSel.value;
         custField.classList.toggle("hidden", dir !== "in");
         invField.classList.toggle("hidden", dir !== "in");
         personField.classList.toggle("hidden", dir !== "out");
         chequeFields.classList.toggle("hidden", methodSel.value !== "cheque");
+        rebuildCategories();
       };
       dirSel.addEventListener("change", sync); methodSel.addEventListener("change", sync);
       invSel.addEventListener("change", () => {
@@ -366,7 +466,9 @@ async function openPaymentForm(direction, preset = {}) {
         customerId: fd.get("customerId") ? Number(fd.get("customerId")) : null,
         personId: fd.get("personId") ? Number(fd.get("personId")) : null,
         projectId: fd.get("projectId") ? Number(fd.get("projectId")) : null,
-        invoiceId: fd.get("invoiceId") ? Number(fd.get("invoiceId")) : null
+        invoiceId: fd.get("invoiceId") ? Number(fd.get("invoiceId")) : null,
+        categoryId: fd.get("categoryId") ? Number(fd.get("categoryId")) : null,
+        accountId: fd.get("accountId") ? Number(fd.get("accountId")) : null
       };
       if (fd.get("method") === "cheque") {
         payload.chequeNumber = fd.get("chequeNumber"); payload.chequeDueDate = fd.get("chequeDueDate"); payload.chequeStatus = fd.get("chequeStatus") || "pending";
@@ -381,20 +483,24 @@ async function openPaymentForm(direction, preset = {}) {
 /* --------------------------------- Persons --------------------------------- */
 async function renderPersonsTab(body) {
   const actions = $("#financeActions");
-  if (actions) actions.innerHTML = `<button class="btn primary" data-action="new-person">+ شخص جدید</button>`;
+  if (actions) actions.innerHTML = `<button class="btn primary" data-action="new-person">+ شخص جدید</button><button class="btn ghost" data-action="export-excel" data-type="persons">خروجی اکسل</button>`;
   const qs = new URLSearchParams();
   if (state.personsRoleFilter) qs.set("role", state.personsRoleFilter);
   const rows = await GET(`/api/persons?${qs.toString()}`);
   let html = `<form class="toolbar" id="personFilterForm">
       <select name="role">${opt("", "همه اشخاص", state.personsRoleFilter)}${opt("marketer", "بازاریاب", state.personsRoleFilter)}${opt("supplier", "تأمین‌کننده", state.personsRoleFilter)}${opt("contractor", "پیمانکار", state.personsRoleFilter)}</select>
       <button class="btn ghost" type="submit">فیلتر</button>
+      <span class="muted">مانده حساب منفی و قرمز = ما به این شخص بدهکاریم (خریدهای ثبت‌شده منهای پرداخت‌های معتبر).</span>
     </form>
-    <div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>نام / شرکت</th><th>نوع</th><th>نقش‌ها</th><th>تلفن</th><th>مشتریان (بازاریاب)</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>`;
-  if (!rows.length) html += emptyRow(7, "شخصی ثبت نشده است.");
+    <div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>نام / شرکت</th><th>نوع</th><th>نقش‌ها</th><th>تلفن</th><th>مانده حساب (بدهی ما)</th><th>مشتریان (بازاریاب)</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>`;
+  if (!rows.length) html += emptyRow(8, "شخصی ثبت نشده است.");
   for (const p of rows) {
     const roles = [p.is_marketer ? pill("بازاریاب", "info") : "", p.is_supplier ? pill("تأمین‌کننده", "good") : "", p.is_contractor ? pill("پیمانکار", "warn") : ""].join("");
+    const personBalance = Number(p.is_supplier) ? num(p.paid_total) - num(p.purchases_total) : 0;
     html += `<tr><td class="wrap"><b>${esc(p.full_name)}</b>${p.representative_name ? `<br><small class="muted">نماینده: ${esc(p.representative_name)}</small>` : ""}</td>
-      <td>${pill(LABELS.personType[p.person_type] || "حقیقی")}</td><td>${roles}</td><td>${esc(p.phone || "—")}</td><td>${p.is_marketer ? faDigits(p.customers_count) : "—"}</td>
+      <td>${pill(LABELS.personType[p.person_type] || "حقیقی")}</td><td>${roles}</td><td>${esc(p.phone || "—")}</td>
+      <td>${Number(p.is_supplier) ? `${balanceHtml(personBalance)}${num(p.our_debt) !== 0 ? `<br><small class="muted">خرید ${money(p.purchases_total)} • پرداخت ${money(p.paid_total)}</small>` : ""}` : "—"}</td>
+      <td>${p.is_marketer ? faDigits(p.customers_count) : "—"}</td>
       <td>${Number(p.is_active) ? pill("فعال", "good") : pill("غیرفعال", "bad")}</td>
       <td><button class="btn sm ghost" data-action="open-person" data-id="${p.id}">مشاهده / گزارش</button> <button class="btn sm ghost" data-action="edit-person" data-id="${p.id}">ویرایش</button></td></tr>`;
   }
@@ -466,10 +572,25 @@ async function openPersonDetail(id, from = "", to = "") {
     <div class="hero"><div><h3>${esc(p.full_name)} ${pill(LABELS.personType[p.person_type] || "حقیقی")}</h3><div class="muted">${roles} • ${esc(p.phone || "بدون تلفن")}${p.location ? ` • ${esc(p.location)}` : ""}</div></div></div>
     ${p.notes ? `<div class="alert info">${esc(p.notes)}</div>` : ""}
     <form class="toolbar" id="personReportForm">
-      <label class="muted">از تاریخ</label><input type="date" name="from" value="${esc(r.from)}">
-      <label class="muted">تا تاریخ</label><input type="date" name="to" value="${esc(r.to)}">
+      <label class="muted">از تاریخ</label>${jInput("from", r.from)}
+      <label class="muted">تا تاریخ</label>${jInput("to", r.to)}
       <button class="btn primary sm" type="submit">محاسبه گزارش</button>
     </form>
+    ${r.supplier ? `
+    <div class="mini-stats">
+      <div class="mini-stat"><small>جمع خرید از این شخص (فاکتورهای خرید)</small><b>${money(r.supplier.purchasesTotal)}</b></div>
+      <div class="mini-stat"><small>جمع پرداختی معتبر به این شخص</small><b>${money(r.supplier.paidTotal)}</b></div>
+      <div class="mini-stat"><small>مانده حساب (منفی و قرمز = بدهی ما به این شخص)</small>${balanceHtml(r.supplier.balance)}</div>
+      <div class="mini-stat"><small>تعداد فاکتورهای خرید</small><b>${faDigits(r.supplier.invoices.length)}</b></div>
+    </div>
+    ${r.supplier.invoices.length ? `<div class="panel-head"><h4>فاکتورهای خرید از این شخص</h4></div>
+    <div class="table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>شماره</th><th>تاریخ</th><th>تعداد اقلام</th><th>مبلغ کل</th><th>توضیحات</th></tr></thead><tbody>
+      ${r.supplier.invoices.map((pi) => `<tr><td><b>${esc(pi.number || "—")}</b></td><td>${faDate(pi.invoice_date)}</td><td>${faDigits(pi.items_count)}</td><td>${money(pi.total)}</td><td class="wrap">${esc(pi.notes || "—")}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}
+    ${r.supplier.payments.length ? `<div class="panel-head"><h4>پرداخت‌های به این شخص</h4></div>
+    <div class="table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>تاریخ</th><th>روش</th><th>مبلغ</th><th>وضعیت چک</th><th>توضیحات</th></tr></thead><tbody>
+      ${r.supplier.payments.map((pay) => `<tr><td>${faDate(pay.payment_date)}</td><td>${esc(LABELS.method[pay.method] || pay.method)}</td><td><b>−${money(pay.amount)}</b></td><td>${pay.method === "cheque" ? pill(LABELS.chequeStatus[pay.cheque_status] || "—", LABELS.chequeClass[pay.cheque_status]) : "—"}</td><td class="wrap">${esc(pay.description || "—")}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}` : ""}
     ${p.is_marketer ? `
     <div class="mini-stats">
       <div class="mini-stat"><small>دریافتی از مشتریان این بازاریاب در بازه</small><b>${money(r.totalReceived)}</b></div>
@@ -477,18 +598,21 @@ async function openPersonDetail(id, from = "", to = "") {
       <div class="mini-stat"><small>تعداد مشتریان معرفی‌شده</small><b>${faDigits(r.customers.length)}</b></div>
       <div class="mini-stat"><small>بازه گزارش</small><b class="sm" style="font-size:12px">${faDate(r.from)} تا ${faDate(r.to)}</b></div>
     </div>
-    <div class="panel-head"><h4>مشتریان این بازاریاب</h4><span>دریافتی‌های معتبر (بدون چک برگشتی و اسناد ابطال‌شده)</span></div>
+    <div class="panel-head"><h4>مشتریان این بازاریاب</h4><span>دریافتی‌های معتبر (بدون چک برگشتی و اسناد ابطال‌شده) — مانده منفی قرمز یعنی ما به مشتری بدهکاریم</span></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>مشتری</th><th>تلفن</th><th>دریافتی در بازه</th><th>کل دریافتی مشتری</th><th>کل فروش مشتری</th><th>مانده حساب</th></tr></thead><tbody>
-      ${r.customers.length ? r.customers.map((c) => `<tr><td class="wrap"><b>${esc(c.full_name)}</b></td><td>${esc(c.phone || "—")}</td><td class="balance-positive">${money(c.received_in_range)}</td><td>${money(c.received_total)}</td><td>${money(c.invoiced_total)}</td><td>${money(c.balance)}</td></tr>`).join("") : emptyRow(6, "مشتری‌ای به این بازاریاب متصل نیست.")}
-    </tbody></table></div>` : `<div class="alert warn">این شخص نقش بازاریاب ندارد؛ گزارش عملکرد بازاریابی فقط برای بازاریابان نمایش داده می‌شود.</div>`}`;
+      ${r.customers.length ? r.customers.map((c) => `<tr><td class="wrap"><b>${esc(c.full_name)}</b></td><td>${esc(c.phone || "—")}</td><td class="balance-positive">${money(c.received_in_range)}</td><td>${money(c.received_total)}</td><td>${money(c.invoiced_total)}</td><td>${balanceHtml(c.balance)}</td></tr>`).join("") : emptyRow(6, "مشتری‌ای به این بازاریاب متصل نیست.")}
+    </tbody></table></div>` : ""}
+    ${!p.is_marketer && !r.supplier ? `<div class="alert warn">این شخص نقش بازاریاب یا تأمین‌کننده ندارد؛ گزارشی برای نمایش وجود ندارد.</div>` : ""}`;
   openModal({
     title: "پرونده شخص", wide: true, html,
     onMount(form) {
       const f = form.querySelector("#personReportForm");
       if (f) f.addEventListener("submit", (e) => {
         e.preventDefault();
-        const fd = new FormData(f);
-        openPersonDetail(id, String(fd.get("from") || ""), String(fd.get("to") || ""));
+        try {
+          const fd = formDataWithDates(f);
+          openPersonDetail(id, String(fd.get("from") || ""), String(fd.get("to") || ""));
+        } catch (err) { toast(err.message, "error"); }
       });
     }
   });

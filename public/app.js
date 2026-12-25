@@ -8,10 +8,179 @@ const faDigits = (v) => String(v ?? "").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷�
 const num = (v) => Number(v || 0);
 const fmt = (v) => faDigits(num(v).toLocaleString("en-US", { maximumFractionDigits: 2 }));
 const money = (v) => `${fmt(v)} تومان`;
-const faDate = (v) => (v ? faDigits(String(v).slice(0, 10)) : "—");
-const faDateTime = (v) => (v ? faDigits(String(v).slice(0, 16)) : "—");
-const todayStr = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const initial = (name) => esc((String(name || "?").trim()[0] || "?"));
+
+/* ------------------------------ Jalali (Shamsi) calendar ------------------------------ */
+const J_MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
+const jDiv = (a, b) => ~~(a / b);
+const jMod = (a, b) => a - ~~(a / b) * b;
+function jalCal(jy, withoutLeap) {
+  const breaks = [-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097, 2192, 2262, 2324, 2394, 2456, 3178];
+  const bl = breaks.length;
+  const gy = jy + 621;
+  let leapJ = -14, jp = breaks[0], jm, jump = 0, leap, leapG, march, n, i;
+  if (jy < jp || jy >= breaks[bl - 1]) return null;
+  for (i = 1; i < bl; i += 1) {
+    jm = breaks[i]; jump = jm - jp;
+    if (jy < jm) break;
+    leapJ = leapJ + jDiv(jump, 33) * 8 + jDiv(jMod(jump, 33), 4);
+    jp = jm;
+  }
+  n = jy - jp;
+  leapJ = leapJ + jDiv(n, 33) * 8 + jDiv(jMod(n, 33) + 3, 4);
+  if (jMod(jump, 33) === 4 && jump - n === 4) leapJ += 1;
+  leapG = jDiv(gy, 4) - jDiv((jDiv(gy, 100) + 1) * 3, 4) - 150;
+  march = 20 + leapJ - leapG;
+  if (!withoutLeap) {
+    if (jump - n < 6) n = n - jump + jDiv(jump + 4, 33) * 33;
+    leap = jMod(jMod(n + 1, 33) - 1, 4);
+    if (leap === -1) leap = 4;
+  }
+  return { leap, gy, march };
+}
+function jG2d(gy, gm, gd) {
+  let d = jDiv((gy + jDiv(gm - 8, 6) + 100100) * 1461, 4) + jDiv(153 * jMod(gm + 9, 12) + 2, 5) + gd - 34840408;
+  d = d - jDiv(jDiv(gy + 100100 + jDiv(gm - 8, 6), 100) * 3, 4) + 752;
+  return d;
+}
+function jD2g(jdn) {
+  let j = 4 * jdn + 139361631;
+  j = j + jDiv(jDiv(4 * jdn + 183187720, 146097) * 3, 4) * 4 - 3908;
+  const i = jDiv(jMod(j, 1461), 4) * 5 + 308;
+  const gd = jDiv(jMod(i, 153), 5) + 1;
+  const gm = jMod(jDiv(i, 153), 12) + 1;
+  const gy = jDiv(j, 1461) - 100100 + jDiv(8 - gm, 6);
+  return { gy, gm, gd };
+}
+function j2d(jy, jm, jd) {
+  const r = jalCal(jy, true);
+  if (!r) return NaN;
+  return jG2d(r.gy, 3, r.march) + (jm - 1) * 31 - jDiv(jm, 7) * (jm - 7) + jd - 1;
+}
+function d2j(jdn) {
+  const gy = jD2g(jdn).gy;
+  let jy = gy - 621;
+  const r = jalCal(jy, false);
+  const jdn1f = jG2d(gy, 3, r.march);
+  let jd, jm, k = jdn - jdn1f;
+  if (k >= 0) {
+    if (k <= 185) { jm = 1 + jDiv(k, 31); jd = jMod(k, 31) + 1; return { jy, jm, jd }; }
+    k -= 186;
+  } else {
+    jy -= 1; k += 179;
+    if (r.leap === 1) k += 1;
+  }
+  jm = 7 + jDiv(k, 30);
+  jd = jMod(k, 30) + 1;
+  return { jy, jm, jd };
+}
+const jPad = (n) => String(n).padStart(2, "0");
+function isoToJalali(iso) {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(iso || "").trim());
+  if (!m) return null;
+  const gy = Number(m[1]), gm = Number(m[2]), gd = Number(m[3]);
+  if (!gy || gm < 1 || gm > 12 || gd < 1 || gd > 31) return null;
+  return d2j(jG2d(gy, gm, gd));
+}
+/** Gregorian ISO ("YYYY-MM-DD...") -> ASCII Jalali "YYYY/MM/DD" (for date inputs) */
+function jDate(iso) {
+  const j = isoToJalali(iso);
+  if (!j) return "";
+  return `${j.jy}/${jPad(j.jm)}/${jPad(j.jd)}`;
+}
+function toLatinDigits(v) { return String(v ?? "").replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)); }
+/** Jalali input ("1405/10/04" or "1405-10-4" or "14051004") -> Gregorian ISO "YYYY-MM-DD", or null if invalid */
+function parseJalaliInput(value) {
+  const raw = toLatinDigits(value).trim();
+  if (!raw) return "";
+  let m = /^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/.exec(raw);
+  if (!m) m = /^(\d{4})(\d{2})(\d{2})$/.exec(raw);
+  if (!m) return null;
+  const jy = Number(m[1]), jm = Number(m[2]), jd = Number(m[3]);
+  if (jy < 1200 || jy > 1600 || jm < 1 || jm > 12 || jd < 1 || jd > 31) return null;
+  const r = jalCal(jy, false);
+  if (!r) return null;
+  const leap = r.leap === 0;
+  const len = jm <= 6 ? 31 : jm <= 11 ? 30 : leap ? 30 : 29;
+  if (jd > len) return null;
+  const g = jD2g(j2d(jy, jm, jd));
+  return `${g.gy}-${jPad(g.gm)}-${jPad(g.gd)}`;
+}
+/** jalaliMonthLabel("1405-10") -> "دی ۱۴۰۵" */
+function jalaliMonthLabel(ym) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(ym || ""));
+  if (!m) return faDigits(ym || "");
+  const mi = Number(m[2]);
+  return `${J_MONTHS[mi - 1] || m[2]} ${faDigits(m[1])}`;
+}
+const faDate = (v) => { const j = isoToJalali(v); return j ? faDigits(`${j.jy}/${jPad(j.jm)}/${jPad(j.jd)}`) : "—"; };
+const faDateTime = (v) => {
+  const j = isoToJalali(v);
+  if (!j) return "—";
+  const t = /(\d{1,2}:\d{2})/.exec(String(v));
+  return faDigits(`${j.jy}/${jPad(j.jm)}/${jPad(j.jd)}`) + (t ? ` ${faDigits(t[1])}` : "");
+};
+/** Gregorian ISO date of today in Tehran (used when talking to the API) */
+const todayStr = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const todayJalali = () => jDate(todayStr());
+/** Text input for Jalali dates; value is Gregorian ISO, shown as Jalali, converted back to ISO on submit */
+function jInput(name, isoValue, attrs = "") {
+  return `<input type="text" inputmode="numeric" autocomplete="off" data-jdate placeholder="مثلاً ${faDigits(todayJalali())}" name="${esc(name)}" value="${esc(jDate(isoValue))}" ${attrs}>`;
+}
+function applyJalaliDateFields(form, fd) {
+  for (const inp of $$("[data-jdate]", form)) {
+    const raw = String(inp.value || "").trim();
+    if (!raw) { fd.set(inp.name, ""); continue; }
+    const iso = parseJalaliInput(raw);
+    if (!iso) {
+      inp.focus(); inp.select();
+      throw new Error(`تاریخ واردشده در «${inp.dataset.label || inp.name}» معتبر نیست. نمونه صحیح: ${todayJalali()} (مثلاً ${faDigits(todayJalali())})`);
+    }
+    fd.set(inp.name, iso);
+  }
+}
+function formDataWithDates(form) {
+  const fd = new FormData(form);
+  applyJalaliDateFields(form, fd);
+  return fd;
+}
+
+/* ------------------------------ money sign helpers ------------------------------ */
+/** Signed money: negative (we owe) shows with a minus sign */
+function signedMoney(v) { const n = num(v); return n < 0 ? `−${money(Math.abs(n))}` : money(n); }
+/** Balance cell: minus/red when we owe the other side, green when they owe us */
+function balanceHtml(v, tag = "b") {
+  const n = num(v);
+  const cls = n < 0 ? "balance-negative" : n > 0 ? "balance-positive" : "";
+  return `<${tag} class="${cls}">${signedMoney(n)}</${tag}>`;
+}
+
+/* ------------------------------ Excel export helper ------------------------------ */
+async function exportExcel(type, params = {}) {
+  const qs = new URLSearchParams({ type });
+  Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") qs.set(k, v); });
+  try {
+    const res = await fetch(`/api/export?${qs.toString()}`, { credentials: "same-origin" });
+    if (!res.ok) {
+      let msg = "خطا در تهیه خروجی اکسل";
+      try { const d = await res.json(); msg = (d && d.error) || msg; } catch (_) { /* ignore */ }
+      if (res.status === 401) { state.user = null; showLogin(); }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get("Content-Disposition") || "";
+    let filename = `netkade-${type}.xlsx`;
+    const m = /filename\*=UTF-8''([^;]+)/i.exec(cd) || /filename="?([^";]+)"?/i.exec(cd);
+    if (m) { try { filename = decodeURIComponent(m[1]); } catch (_) { filename = m[1]; } }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast("فایل اکسل آماده و دانلود شد.");
+  } catch (e) { toast(e.message || "خطا در تهیه خروجی اکسل", "error"); }
+}
+
 
 const state = {
   user: null,
@@ -24,7 +193,7 @@ const state = {
   projTab: "overview",
   taskFilters: { scope: "inbox", status: "" },
   financeTab: "proformas",
-  paymentDirFilter: "",
+  paymentFilters: { direction: "", categoryId: "", accountId: "", from: "", to: "" },
   personsRoleFilter: "",
   reportRange: { from: "", to: "" },
   lookups: {}
@@ -41,6 +210,8 @@ const LABELS = {
   projectStatus: { planned: "برنامه‌ریزی‌شده", in_progress: "در حال انجام", completed: "تکمیل‌شده", cancelled: "لغوشده" },
   chequeStatus: { pending: "در انتظار وصول", cashed: "وصول‌شده", returned: "برگشتی" },
   chequeClass: { pending: "warn", cashed: "good", returned: "bad" },
+  accountType: { cash: "صندوق نقدی", bank: "حساب بانکی", pos: "کارت‌خوان" },
+  categoryDirection: { in: "دریافتی", out: "پرداختی", both: "دریافتی و پرداختی" },
   personType: { natural: "حقیقی", legal: "حقوقی" },
   movement: { in: "ورود", out: "خروج (فروش)", adjustment: "اصلاح موجودی" },
   role: { admin: "مدیر سیستم", manager: "مدیر", accountant: "حسابدار", operator: "اپراتور", viewer: "فقط مشاهده" },
@@ -58,6 +229,11 @@ const LABELS = {
 
 const PAGES = {};
 const ACTIONS = {};
+ACTIONS["export-excel"] = (el) => {
+  const params = {};
+  Object.entries(el.dataset).forEach(([k, v]) => { if (!["action", "type"].includes(k)) params[k] = v; });
+  return exportExcel(el.dataset.type, params);
+};
 const PAGE_TITLES = {
   dashboard: "داشبورد", inbox: "کارتابل", customers: "مشتریان", projects: "پروژه‌ها",
   finance: "امور مالی", inventory: "انبار و کالا", users: "کاربران و مجوزها", reports: "گزارش‌ها"
@@ -115,7 +291,11 @@ function openModal({ title, wide = false, html = "", onSubmit = null, submitText
     if (onSubmit) {
       const btn = $("#modalSubmit");
       if (btn) btn.disabled = true;
-      try { await onSubmit(new FormData(form), form); }
+      try {
+        const fd = new FormData(form);
+        applyJalaliDateFields(form, fd);
+        await onSubmit(fd, form);
+      }
       catch (err) { toast(err.message || "خطا در ذخیره اطلاعات", "error"); if (btn) btn.disabled = false; }
     }
   });
@@ -303,6 +483,15 @@ function bindShell() {
     if (!el) return;
     const fn = ACTIONS[el.dataset.change];
     if (fn) { Promise.resolve(fn(el)).catch((err) => toast(err.message || "خطا", "error")); }
+  });
+  // Live formatting of Jalali date inputs (Latin digits, YYYY/MM/DD) everywhere (pages + modal)
+  document.addEventListener("input", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest("[data-jdate]") : null;
+    if (!el) return;
+    let digits = toLatinDigits(el.value).replace(/[^\d]/g, "").slice(0, 8);
+    if (digits.length > 6) el.value = `${digits.slice(0, 4)}/${digits.slice(4, 6)}/${digits.slice(6)}`;
+    else if (digits.length > 4) el.value = `${digits.slice(0, 4)}/${digits.slice(4)}`;
+    else el.value = digits;
   });
 }
 

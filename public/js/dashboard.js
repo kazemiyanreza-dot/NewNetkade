@@ -54,7 +54,7 @@ PAGES.dashboard = async () => {
     html += `<div class="panel"><div class="panel-head"><h4>آخرین اسناد مالی</h4><button class="btn sm ghost" data-action="goto" data-page="finance" data-tab="payments">مشاهده همه</button></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>تاریخ</th><th>نوع</th><th>طرف حساب</th><th>روش</th><th>مبلغ</th><th>توضیحات</th></tr></thead><tbody>` +
       f.recentPayments.map((p) => `<tr><td>${faDate(p.payment_date)}</td><td>${p.direction === "in" ? pill("دریافت", "good") : pill("پرداخت", "bad")}</td>
-        <td>${esc(p.customer_name || p.person_name || "—")}</td><td>${esc(LABELS.method[p.method] || p.method)}</td><td>${money(p.amount)}</td><td class="wrap">${esc(p.description || "—")}</td></tr>`).join("") + `</tbody></table></div></div>`;
+        <td>${esc(p.customer_name || p.person_name || "—")}</td><td>${esc(LABELS.method[p.method] || p.method)}</td><td><b>${p.direction === "out" ? "−" + money(p.amount) : money(p.amount)}</b></td><td class="wrap">${esc(p.description || "—")}</td></tr>`).join("") + `</tbody></table></div></div>`;
   }
   return html;
 };
@@ -76,47 +76,50 @@ PAGES.reports = async () => {
   ]);
   const f = r.financial;
   const rangeLabel = (r.from || r.to) ? `بازه ${r.from ? faDate(r.from) : "ابتدا"} تا ${r.to ? faDate(r.to) : "اکنون"}` : "کل دوره‌ها";
-  let html = `<div class="page-heading"><div><h3>گزارش‌های مدیریتی</h3><p>${rangeLabel} • گزارش‌های مالی، سود پروژه‌ها، بدهی مشتریان، انبار و عملکرد کارکنان</p></div></div>
+  const expAttrs = `data-from="${esc(r.from || "")}" data-to="${esc(r.to || "")}"`;
+  let html = `<div class="page-heading"><div><h3>گزارش‌های مدیریتی</h3><p>${rangeLabel} • گزارش‌های مالی، سود پروژه‌ها، بدهی مشتریان، انبار و عملکرد کارکنان</p></div>
+    <div class="head-actions"><button class="btn primary" data-action="export-excel" data-type="reports" ${expAttrs}>خروجی اکسل گزارش جامع (چند شیت)</button></div></div>
   <form id="reportFilter" class="toolbar">
-    <label class="muted">از تاریخ</label><input type="date" name="from" value="${esc(state.reportRange.from)}">
-    <label class="muted">تا تاریخ</label><input type="date" name="to" value="${esc(state.reportRange.to)}">
+    <label class="muted">از تاریخ</label>${jInput("from", state.reportRange.from, 'style="width:120px"')}
+    <label class="muted">تا تاریخ</label>${jInput("to", state.reportRange.to, 'style="width:120px"')}
     <button class="btn primary" type="submit">اعمال فیلتر</button>
     <button class="btn ghost" type="button" id="reportClear">حذف فیلتر</button>
+    <span class="muted">تاریخ‌ها شمسی هستند؛ خروجی اکسل همه بخش‌ها با تاریخ شمسی ارائه می‌شود.</span>
   </form>`;
 
   html += `<div class="stats-grid">
     ${statCard("فروش (فاکتور صادرشده)", money(f.invoiced), `${faDigits(f.invoiceCount)} فاکتور در بازه`, "⇄")}
     ${statCard("دریافتی", money(f.received), "وجه دریافت‌شده در بازه", "↓")}
-    ${statCard("پرداختی", money(f.paidOut), "پرداخت به اشخاص در بازه", "↑")}
+    ${statCard("پرداختی", "−" + money(f.paidOut), "پرداخت به اشخاص در بازه", "↑")}
     ${statCard("خالص جریان نقدی", money(f.netCash), `کل مطالبات تاکنون: ${money(f.receivablesAllTime)}`, "◈")}
   </div>`;
 
-  html += `<div class="two-col"><div class="panel"><div class="panel-head"><h4>روند ۶ ماه اخیر</h4><span>فروش / دریافت / پرداخت</span></div>
+  html += `<div class="two-col"><div class="panel"><div class="panel-head"><h4>روند ۶ ماه اخیر (شمسی)</h4><span>فروش / دریافت / پرداخت <button class="btn sm ghost" data-action="export-excel" data-type="monthly">خروجی اکسل</button></span></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>ماه</th><th>فروش</th><th>دریافتی</th><th>پرداختی</th></tr></thead><tbody>` +
-    f.monthly.map((m) => `<tr><td>${faDigits(m.month)}</td><td>${money(m.invoiced)}</td><td class="balance-positive">${money(m.received)}</td><td>${money(m.paidOut)}</td></tr>`).join("") +
+    f.monthly.map((m) => `<tr><td><b>${esc(m.label || jalaliMonthLabel(m.month))}</b></td><td>${money(m.invoiced)}</td><td class="balance-positive">${money(m.received)}</td><td>−${money(m.paidOut)}</td></tr>`).join("") +
     `</tbody></table></div></div>
-    <div class="panel"><div class="panel-head"><h4>تفکیک روش‌های پرداخت</h4><span>در بازه انتخابی</span></div>
+    <div class="panel"><div class="panel-head"><h4>تفکیک روش‌های پرداخت</h4><span>در بازه انتخابی <button class="btn sm ghost" data-action="export-excel" data-type="methods" ${expAttrs}>خروجی اکسل</button></span></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>روش</th><th>نوع</th><th>تعداد</th><th>مبلغ</th></tr></thead><tbody>` +
-    (f.byMethod.length ? f.byMethod.map((m) => `<tr><td>${esc(LABELS.method[m.method] || m.method)}</td><td>${m.direction === "in" ? pill("دریافت", "good") : pill("پرداخت", "bad")}</td><td>${faDigits(m.count)}</td><td>${money(m.total)}</td></tr>`).join("") : emptyRow(4)) +
+    (f.byMethod.length ? f.byMethod.map((m) => `<tr><td>${esc(LABELS.method[m.method] || m.method)}</td><td>${m.direction === "in" ? pill("دریافت", "good") : pill("پرداخت", "bad")}</td><td>${faDigits(m.count)}</td><td>${m.direction === "out" ? "−" : ""}${money(m.total)}</td></tr>`).join("") : emptyRow(4)) +
     `</tbody></table></div></div></div>`;
 
-  html += `<div class="panel"><div class="panel-head"><h4>سودآوری پروژه‌ها</h4><span>فروش − پرداخت‌های پروژه − بهای تمام‌شده کالای فروش‌رفته</span></div>
+  html += `<div class="panel"><div class="panel-head"><h4>سودآوری پروژه‌ها</h4><span>فروش − پرداخت‌های پروژه − بهای تمام‌شده کالای فروش‌رفته <button class="btn sm ghost" data-action="export-excel" data-type="project-profit">خروجی اکسل</button></span></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>کد</th><th>پروژه</th><th>مسئول</th><th>وضعیت</th><th>فروش</th><th>دریافتی</th><th>پرداختی پروژه</th><th>بهای کالا</th><th>سود</th></tr></thead><tbody>` +
     (r.projects.length ? r.projects.map((p) => `<tr><td>${esc(p.code || "—")}</td><td class="wrap"><b>${esc(p.title)}</b></td><td>${esc(p.manager_name || "—")}</td><td>${projectStatusPill(p)}</td>
-      <td>${money(p.revenue)}</td><td>${money(p.collected)}</td><td>${money(p.out_payments)}</td><td>${money(p.cogs)}</td><td class="${p.profit >= 0 ? "balance-positive" : "balance-negative"}"><b>${money(p.profit)}</b></td></tr>`).join("") : emptyRow(9)) +
+      <td>${money(p.revenue)}</td><td>${money(p.collected)}</td><td>−${money(p.out_payments)}</td><td>${money(p.cogs)}</td><td class="${p.profit >= 0 ? "balance-positive" : "balance-negative"}"><b>${signedMoney(p.profit)}</b></td></tr>`).join("") : emptyRow(9)) +
     `</tbody></table></div></div>`;
 
-  html += `<div class="two-col"><div class="panel"><div class="panel-head"><h4>بدهی مشتریان (مانده حساب)</h4><span>فاکتورهای فروش منهای دریافتی معتبر</span></div>
+  html += `<div class="two-col"><div class="panel"><div class="panel-head"><h4>بدهی مشتریان (مانده حساب)</h4><span>فاکتورهای فروش منهای دریافتی معتبر • منفی قرمز = بدهی ما به مشتری <button class="btn sm ghost" data-action="export-excel" data-type="customers-balance">خروجی اکسل</button></span></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>مشتری</th><th>تلفن</th><th>فروش</th><th>دریافتی</th><th>مانده</th></tr></thead><tbody>` +
-    (r.customers.length ? r.customers.map((c) => `<tr><td class="wrap">${esc(c.full_name)}</td><td>${esc(c.phone || "—")}</td><td>${money(c.invoiced)}</td><td>${money(c.received)}</td><td class="${c.balance > 0 ? "balance-negative" : "balance-positive"}"><b>${money(c.balance)}</b></td></tr>`).join("") : emptyRow(5, "همه مشتریان تسویه هستند.")) +
+    (r.customers.length ? r.customers.map((c) => `<tr><td class="wrap">${esc(c.full_name)}</td><td>${esc(c.phone || "—")}</td><td>${money(c.invoiced)}</td><td class="balance-positive">${money(c.received)}</td><td>${balanceHtml(c.balance)}</td></tr>`).join("") : emptyRow(5, "همه مشتریان تسویه هستند.")) +
     `</tbody></table></div></div>
-    <div class="panel"><div class="panel-head"><h4>وضعیت انبار</h4><span>موجودی و ارزش ریالی</span></div>
+    <div class="panel"><div class="panel-head"><h4>وضعیت انبار</h4><span>موجودی و ارزش ریالی <button class="btn sm ghost" data-action="export-excel" data-type="inventory">خروجی اکسل</button></span></div>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>کالا / خدمت</th><th>واحد</th><th>موجودی</th><th>حداقل</th><th>قیمت خرید</th><th>ارزش موجودی</th></tr></thead><tbody>` +
     (r.inventory.length ? r.inventory.map((p) => `<tr><td class="wrap">${esc(p.name)} ${p.low_stock ? pill("کم‌موجود", "bad") : ""}</td><td>${esc(p.unit_title || "—")}</td><td>${fmt(p.stock)}</td><td>${fmt(p.min_stock)}</td><td>${money(p.purchase_price)}</td><td>${money(p.stock_value)}</td></tr>`).join("") : emptyRow(6)) +
     `</tbody></table></div></div></div>`;
 
   if (ts) {
-    html += `<div class="panel"><div class="panel-head"><h4>عملکرد کارکنان در وظایف</h4><span>${rangeLabel}</span></div>
+    html += `<div class="panel"><div class="panel-head"><h4>عملکرد کارکنان در وظایف</h4><span>${rangeLabel} <button class="btn sm ghost" data-action="export-excel" data-type="tasks" data-scope="all" ${expAttrs}>خروجی اکسل وظایف</button></span></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>کارمند</th><th>وظایف باز</th><th>در حال انجام</th><th>انجام‌شده</th><th>معوق</th><th>مجموع زمان صرف‌شده</th><th>میانگین زمان هر وظیفه</th></tr></thead><tbody>` +
       ts.staff.map((s) => `<tr><td><b>${esc(s.full_name)}</b></td><td>${faDigits(s.open_count)}</td><td>${faDigits(s.in_progress_count)}</td><td>${faDigits(s.done_count)}</td><td>${s.overdue_count ? pill(faDigits(s.overdue_count), "bad") : faDigits(0)}</td><td>${formatDuration(s.total_seconds)}</td><td>${formatDuration(s.avg_seconds)}</td></tr>`).join("") +
       `</tbody></table></div>
@@ -130,9 +133,11 @@ PAGES.reports = async () => {
     if (form) {
       form.addEventListener("submit", (e) => {
         e.preventDefault();
-        const fd = new FormData(form);
-        state.reportRange = { from: String(fd.get("from") || ""), to: String(fd.get("to") || "") };
-        renderPage();
+        try {
+          const fd = formDataWithDates(form);
+          state.reportRange = { from: String(fd.get("from") || ""), to: String(fd.get("to") || "") };
+          renderPage();
+        } catch (err) { toast(err.message, "error"); }
       });
       $("#reportClear").addEventListener("click", () => { state.reportRange = { from: "", to: "" }; renderPage(); });
     }

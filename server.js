@@ -21,7 +21,7 @@ let migrationError = null;
 
 app.set("trust proxy", 1);
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "6mb" }));
+app.use(express.json({ limit: "12mb" }));
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 
 if (pool) {
@@ -77,8 +77,11 @@ app.use(require("./src/routes/projects"));
 app.use(require("./src/routes/invoices"));
 app.use(require("./src/routes/payments"));
 app.use(require("./src/routes/inventory"));
+app.use(require("./src/routes/purchase"));
 app.use(require("./src/routes/tasks"));
 app.use(require("./src/routes/reports"));
+app.use(require("./src/routes/exports"));
+app.use(require("./src/routes/map"));
 app.use(require("./src/routes/lookups"));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "آدرس درخواستی پیدا نشد." }));

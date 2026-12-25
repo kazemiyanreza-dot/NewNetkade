@@ -12,6 +12,7 @@ PAGES.customers = async () => {
 
   let html = `<div class="page-heading"><div><h3>مشتریان</h3><p>پرونده‌های مشتریان، مانده حساب، برچسب‌ها و سطح دسترسی کاربران</p></div>
     <div class="head-actions">
+      <button class="btn ghost" data-action="export-excel" data-type="customers" data-q="${esc(f.q)}" data-tag="${esc(f.tag)}">خروجی اکسل</button>
       ${can("tags.manage") ? `<button class="btn ghost" data-action="manage-tags" data-scope="customer">برچسب‌ها</button>` : ""}
       ${canAccessAdmin ? `<button class="btn ghost" data-action="bulk-access" data-scope="customer">دسترسی گروهی با برچسب</button>` : ""}
       ${canManage ? `<button class="btn primary" data-action="new-customer">+ مشتری جدید</button>` : ""}
@@ -32,7 +33,7 @@ PAGES.customers = async () => {
       <td>${esc(c.marketer_name || "—")}</td>
       <td class="wrap">${tagsHtml(c.tags)}</td>
       <td>${faDigits(c.projects_count)}</td>
-      <td class="${c.balance > 0 ? "balance-negative" : c.balance < 0 ? "balance-positive" : ""}"><b>${money(c.balance)}</b></td>
+      <td class="${c.balance < 0 ? "balance-negative" : c.balance > 0 ? "balance-positive" : ""}" title="${c.balance < 0 ? "ما به این مشتری بدهکاریم" : c.balance > 0 ? "این مشتری به ما بدهکار است" : ""}"><b>${signedMoney(c.balance)}</b></td>
       <td><button class="btn sm ghost" data-action="open-customer" data-id="${c.id}">مشاهده</button> ${canManage ? `<button class="btn sm ghost" data-action="edit-customer" data-id="${c.id}">ویرایش</button>` : ""}</td></tr>`;
   }
   html += `</tbody></table></div></div>`;
@@ -117,7 +118,7 @@ async function openCustomerDetail(id) {
 
   const entries = st.entries.length ? st.entries.map((e) => `<tr>
       <td>${faDate(e.date)}</td><td class="wrap">${esc(e.description)}${e.kind === "payment" && e.cheque_status ? ` ${pill(LABELS.chequeStatus[e.cheque_status] || e.cheque_status, LABELS.chequeClass[e.cheque_status])}` : ""}</td>
-      <td>${esc(e.project_title || "—")}</td><td>${e.debit ? money(e.debit) : "—"}</td><td class="balance-positive">${e.credit ? money(e.credit) : "—"}</td><td><b>${money(e.balance)}</b></td></tr>`).join("") : emptyRow(6, "گردش حسابی ثبت نشده است.");
+      <td>${esc(e.project_title || "—")}</td><td>${e.debit ? money(e.debit) : "—"}</td><td class="balance-positive">${e.credit ? money(e.credit) : "—"}</td><td>${balanceHtml(e.balance)}</td></tr>`).join("") : emptyRow(6, "گردش حسابی ثبت نشده است.");
 
   const html = `
     <div class="hero"><div><h3>${esc(c.full_name)} ${pill(LABELS.personType[c.customer_type] || "حقیقی")} ${Number(c.is_active) ? "" : pill("غیرفعال", "bad")}</h3>
@@ -128,7 +129,7 @@ async function openCustomerDetail(id) {
     <div class="mini-stats">
       <div class="mini-stat"><small>جمع فاکتورهای فروش</small><b>${money(st.invoicedTotal)}</b></div>
       <div class="mini-stat"><small>جمع دریافتی معتبر</small><b class="balance-positive">${money(st.receivedTotal)}</b></div>
-      <div class="mini-stat"><small>مانده حساب (بدهی)</small><b class="${st.balance > 0 ? "balance-negative" : "balance-positive"}">${money(st.balance)}</b></div>
+      <div class="mini-stat"><small>مانده حساب ${st.balance < 0 ? "(بدهی ما به مشتری)" : st.balance > 0 ? "(بدهی مشتری به ما)" : ""}</small>${balanceHtml(st.balance)}</div>
       <div class="mini-stat"><small>چک‌های در انتظار وصول</small><b>${money(st.pendingChequesTotal)}</b></div>
     </div>
     <div class="kv" style="margin-bottom:14px">
@@ -136,10 +137,10 @@ async function openCustomerDetail(id) {
       <div><b>نماینده شرکت</b>${esc(c.representative_name || "—")}</div>
     </div>
     <div class="panel-head"><h4>گردش حساب (صورتحساب)</h4><span>فاکتورها و دریافت‌های معتبر به ترتیب تاریخ</span></div>
-    <div class="table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>تاریخ</th><th>شرح</th><th>پروژه</th><th>بدهکار (فاکتور)</th><th>بستانکار (دریافت)</th><th>مانده</th></tr></thead><tbody>${entries}</tbody></table></div>
+    <div class="table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>تاریخ</th><th>شرح</th><th>پروژه</th><th>بدهکار (فاکتور)</th><th>بستانکار (دریافت)</th><th>مانده (منفی قرمز = بدهی ما به مشتری)</th></tr></thead><tbody>${entries}</tbody></table></div>
     <div class="panel-head"><h4>پروژه‌های مشتری</h4><span>${faDigits(data.projects.length)} پروژه</span></div>
     <div class="table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>پروژه</th><th>وضعیت</th><th>فروش پروژه</th><th>دریافتی پروژه</th><th>مانده پروژه</th></tr></thead><tbody>
-      ${data.projects.length ? data.projects.map((p) => `<tr class="clickable" data-action="open-project-from-modal" data-id="${p.id}"><td class="wrap"><b>${esc(p.title)}</b></td><td>${projectStatusPill(p)}</td><td>${money(p.project_invoiced)}</td><td>${money(p.project_received)}</td><td>${money(p.project_balance)}</td></tr>`).join("") : emptyRow(5, "این مشتری در پروژه‌ای عضو نیست.")}
+      ${data.projects ? "" : ""}${data.projects && data.projects.length ? data.projects.map((p) => `<tr class="clickable" data-action="open-project-from-modal" data-id="${p.id}"><td class="wrap"><b>${esc(p.title)}</b></td><td>${projectStatusPill(p)}</td><td>${money(p.project_invoiced)}</td><td>${money(p.project_received)}</td><td>${balanceHtml(p.project_balance)}</td></tr>`).join("") : emptyRow(5, "این مشتری در پروژه‌ای عضو نیست.")}
     </tbody></table></div>
     ${canAccess ? `<div class="panel-head"><h4>دسترسی کاربران به این پرونده</h4><span>کاربران بدون مجوز «مشاهده همه مشتریان» فقط با دسترسی صریح این مشتری را می‌بینند</span></div>
       <div style="margin-bottom:16px">

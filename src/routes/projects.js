@@ -38,16 +38,28 @@ async function resolveTagIds(db, tagIds) {
   return rows.map((r) => r.id);
 }
 
+function parseCoord(value, existingValue, min, max, label) {
+  if (value === undefined) return existingValue === undefined ? null : existingValue;
+  if (value === null || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < min || n > max) throw badRequest(`${label} نامعتبر است.`);
+  return Math.round(n * 1e7) / 1e7;
+}
+
 function parseProjectBody(body, existing = null) {
   const title = clean(body.title, 190);
   if (!title) throw badRequest("عنوان پروژه الزامی است.");
   const location = clean(body.location, 500);
+  const centralOffice = clean(body.centralOffice, 190);
+  const latitude = parseCoord(body.latitude, existing ? existing.latitude : null, -90, 90, "عرض جغرافیایی");
+  const longitude = parseCoord(body.longitude, existing ? existing.longitude : null, -180, 180, "طول جغرافیایی");
+  if ((latitude === null) !== (longitude === null)) throw badRequest("موقعیت نقشه باید هر دو مقدار عرض و طول جغرافیایی را داشته باشد.");
   const notes = clean(body.notes, 4000);
   const managerId = optionalInt(body.managerId, "مسئول پروژه");
   const startDate = body.startDate ? parseDate(body.startDate, { label: "تاریخ شروع" }) : (existing ? existing.start_date : tehranToday());
   const endDate = body.endDate ? optionalDate(body.endDate, "تاریخ پایان") : (existing ? existing.end_date : null);
   return {
-    title, location, notes, managerId, startDate, endDate,
+    title, location, centralOffice: centralOffice || null, latitude, longitude, notes, managerId, startDate, endDate,
     tagIds: normalizeIds(body.tagIds),
     customerIds: Array.isArray(body.customerIds) ? normalizeIds(body.customerIds) : null,
     userIds: Array.isArray(body.userIds) ? normalizeIds(body.userIds) : null
@@ -70,10 +82,10 @@ router.get("/api/projects", authRequired, asyncRoute(async (req, res) => {
   const params = [];
   if (archived === "active") where.push("p.archived_at IS NULL");
   else if (archived === "archived") where.push("p.archived_at IS NOT NULL");
-  if (q) { where.push("(p.title LIKE ? OR p.code LIKE ? OR p.location LIKE ?)"); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  if (q) { where.push("(p.title LIKE ? OR p.code LIKE ? OR p.location LIKE ? OR p.central_office LIKE ?)"); params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`); }
   if (tagId) { where.push("EXISTS (SELECT 1 FROM project_tags pt WHERE pt.project_id = p.id AND pt.tag_id = ?)"); params.push(tagId); }
   const [rows] = await pool.query(
-    `SELECT p.id, p.code, p.title, p.location, p.status, p.start_date, p.end_date, p.notes, p.manager_id,
+    `SELECT p.id, p.code, p.title, p.location, p.central_office, p.latitude, p.longitude, p.status, p.start_date, p.end_date, p.notes, p.manager_id,
        p.archived_at, p.created_by, p.created_at, p.updated_at,
        mu.full_name AS manager_name, cu.full_name AS creator_name,
        (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) AS customer_count,
@@ -111,6 +123,8 @@ router.get("/api/projects", authRequired, asyncRoute(async (req, res) => {
     const cogs = Number(r.cogs || 0);
     return {
       ...r,
+      latitude: r.latitude === null || r.latitude === undefined ? null : Number(r.latitude),
+      longitude: r.longitude === null || r.longitude === undefined ? null : Number(r.longitude),
       tags: tagMap.get(r.id) || [],
       invoice_total: invoiceTotal,
       out_payments: outPayments,
@@ -197,6 +211,8 @@ router.get("/api/projects/:id", authRequired, asyncRoute(async (req, res) => {
   const invoiceTotal = Number(s.invoice_total || 0);
   const outPayments = Number(s.out_payments || 0);
   const cogs = Number(s.cogs || 0);
+  project.latitude = project.latitude === null || project.latitude === undefined ? null : Number(project.latitude);
+  project.longitude = project.longitude === null || project.longitude === undefined ? null : Number(project.longitude);
   res.json({
     project: { ...project, canManage: canManageProject(req.user, project), isTeam: await isTeamMember(req.user, project) },
     tags,
@@ -229,9 +245,9 @@ router.post("/api/projects", authRequired, requirePerm("projects.manage"), async
     await assertActiveUser(conn, managerId, "مسئول پروژه");
     const tagIds = await resolveTagIds(conn, p.tagIds);
     const [result] = await conn.execute(
-      `INSERT INTO projects (title, location, status, start_date, end_date, notes, manager_id, created_by, archived_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${status === "completed" ? "NOW()" : "NULL"})`,
-      [p.title, p.location || null, status, p.startDate, p.endDate, p.notes || null, managerId, req.user.id]
+      `INSERT INTO projects (title, location, central_office, latitude, longitude, status, start_date, end_date, notes, manager_id, created_by, archived_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${status === "completed" ? "NOW()" : "NULL"})`,
+      [p.title, p.location || null, p.centralOffice, p.latitude, p.longitude, status, p.startDate, p.endDate, p.notes || null, managerId, req.user.id]
     );
     const projectId = result.insertId;
     await conn.execute("UPDATE projects SET code = CONCAT('P-', LPAD(id, 6, '0')) WHERE id = ? AND (code IS NULL OR code = '')", [projectId]);
@@ -258,7 +274,7 @@ router.post("/api/projects", authRequired, requirePerm("projects.manage"), async
       "INSERT IGNORE INTO record_access (user_id, entity_type, entity_id, granted_by) VALUES (?, 'project', ?, ?)",
       [req.user.id, projectId, req.user.id]
     );
-    await addProjectHistory(conn, projectId, req.user.id, "created", { title: p.title, manager_id: managerId, status });
+    await addProjectHistory(conn, projectId, req.user.id, "created", { title: p.title, manager_id: managerId, status, central_office: p.centralOffice });
     await audit(conn, req.user.id, "project_created", "project", projectId, { title: p.title });
     return projectId;
   });
@@ -278,8 +294,8 @@ router.put("/api/projects/:id", authRequired, asyncRoute(async (req, res) => {
     await assertActiveUser(conn, managerId, "مسئول پروژه");
     const tagIds = await resolveTagIds(conn, p.tagIds);
     await conn.execute(
-      `UPDATE projects SET title = ?, location = ?, notes = ?, manager_id = ?, start_date = ?, end_date = ? WHERE id = ?`,
-      [p.title, p.location || null, p.notes || null, managerId, p.startDate, p.endDate, id]
+      `UPDATE projects SET title = ?, location = ?, central_office = ?, latitude = ?, longitude = ?, notes = ?, manager_id = ?, start_date = ?, end_date = ? WHERE id = ?`,
+      [p.title, p.location || null, p.centralOffice, p.latitude, p.longitude, p.notes || null, managerId, p.startDate, p.endDate, id]
     );
     await conn.execute("DELETE FROM project_tags WHERE project_id = ?", [id]);
     for (const tagId of tagIds) {
@@ -317,7 +333,11 @@ router.put("/api/projects/:id", authRequired, asyncRoute(async (req, res) => {
         await addProjectHistory(conn, id, req.user.id, "user_added", { user_id: uid, name: u[0].full_name });
       }
     }
-    await addProjectHistory(conn, id, req.user.id, "updated", { title: p.title });
+    const changes = { title: p.title, central_office: p.centralOffice, location: p.location || null };
+    if ((existing.central_office || null) !== (p.centralOffice || null)) changes.central_office_changed = { from: existing.central_office || null, to: p.centralOffice || null };
+    if ((existing.location || null) !== (p.location || null)) changes.location_changed = { from: existing.location || null, to: p.location || null };
+    if (Number(existing.latitude) !== Number(p.latitude) || Number(existing.longitude) !== Number(p.longitude)) changes.location_on_map_changed = true;
+    await addProjectHistory(conn, id, req.user.id, "updated", changes);
     await audit(conn, req.user.id, "project_updated", "project", id, { title: p.title });
   });
   res.json({ ok: true });
@@ -526,7 +546,7 @@ router.post("/api/projects/:id/attachments", authRequired, asyncRoute(async (req
   const cleanedBase64 = dataBase64.includes(",") ? dataBase64.slice(dataBase64.indexOf(",") + 1) : dataBase64;
   const buffer = Buffer.from(cleanedBase64, "base64");
   if (!buffer.length) throw badRequest("فایل خالی یا نامعتبر است.");
-  if (buffer.length > 3 * 1024 * 1024) throw badRequest("حجم فایل نباید بیشتر از ۳ مگابایت باشد.");
+  if (buffer.length > 8 * 1024 * 1024) throw badRequest("حجم فایل نباید بیشتر از ۸ مگابایت باشد.");
   const [result] = await getPool().execute(
     "INSERT INTO project_attachments (project_id, user_id, title, file_name, mime_type, size_bytes, content) VALUES (?, ?, ?, ?, ?, ?, ?)",
     [id, req.user.id, title || null, fileName, mimeType, buffer.length, buffer]

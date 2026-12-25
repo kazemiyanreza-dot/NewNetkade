@@ -1,6 +1,7 @@
 const express = require("express");
 const { getPool } = require("../db");
 const { asyncRoute, parseDate, tehranToday, monthRange } = require("../helpers");
+const { lastJalaliMonths } = require("../jalali");
 const {
   authRequired, requirePerm, can, customerScope, projectScope,
   canViewFinance, canViewInventory, canViewReports, canViewAllTasks
@@ -8,12 +9,6 @@ const {
 
 const router = express.Router();
 const VALID_PAYMENT_IN = "pay.voided_at IS NULL AND (pay.method <> 'cheque' OR pay.cheque_status IS NULL OR pay.cheque_status <> 'returned')";
-
-function shiftMonth(ym, delta) {
-  const [y, m] = ym.split("-").map(Number);
-  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-}
 
 router.get("/api/dashboard", authRequired, asyncRoute(async (req, res) => {
   const pool = getPool();
@@ -167,26 +162,25 @@ router.get("/api/reports/summary", authRequired, requirePerm("reports.view"), as
        COALESCE((SELECT SUM(amount) FROM payments pay WHERE pay.direction = 'in' AND ${VALID_PAYMENT_IN}), 0) AS received`
   );
 
-  const currentYm = tehranToday().slice(0, 7);
-  const months = [];
-  for (let i = 5; i >= 0; i--) months.push(shiftMonth(currentYm, -i));
-  const firstMonth = months[0] + "-01";
-  const monthInv = await pool.query(
-    `SELECT DATE_FORMAT(invoice_date, '%Y-%m') AS ym, COALESCE(SUM(total),0) AS total FROM invoices
-     WHERE doc_type = 'sales' AND status = 'issued' AND invoice_date >= ? GROUP BY ym`,
-    [firstMonth]
-  );
-  const monthPay = await pool.query(
-    `SELECT DATE_FORMAT(payment_date, '%Y-%m') AS ym, direction, COALESCE(SUM(amount),0) AS total FROM payments pay
-     WHERE ${VALID_PAYMENT_IN} AND payment_date >= ? GROUP BY ym, direction`,
-    [firstMonth]
-  );
-  const invMap = new Map(monthInv[0].map((r) => [r.ym, Number(r.total || 0)]));
-  const recMap = new Map(); const paidMap = new Map();
-  for (const r of monthPay[0]) {
-    if (r.direction === "in") recMap.set(r.ym, Number(r.total || 0)); else paidMap.set(r.ym, Number(r.total || 0));
+  // Last 6 Jalali (Shamsi) months with real Jalali month boundaries
+  const months = lastJalaliMonths(6, tehranToday());
+  const monthly = [];
+  for (const m of months) {
+    const [[mi]] = await pool.query(
+      "SELECT COALESCE(SUM(total),0) AS total FROM invoices WHERE doc_type = 'sales' AND status = 'issued' AND invoice_date BETWEEN ? AND ?",
+      [m.from, m.to]
+    );
+    const [[mp]] = await pool.query(
+      `SELECT COALESCE(SUM(CASE WHEN pay.direction = 'in' THEN pay.amount ELSE 0 END),0) AS received,
+              COALESCE(SUM(CASE WHEN pay.direction = 'out' THEN pay.amount ELSE 0 END),0) AS paid
+       FROM payments pay WHERE ${VALID_PAYMENT_IN} AND pay.payment_date BETWEEN ? AND ?`,
+      [m.from, m.to]
+    );
+    monthly.push({
+      month: m.key, label: m.label, from: m.from, to: m.to,
+      invoiced: Number(mi.total || 0), received: Number(mp.received || 0), paidOut: Number(mp.paid || 0)
+    });
   }
-  const monthly = months.map((ym) => ({ month: ym, invoiced: invMap.get(ym) || 0, received: recMap.get(ym) || 0, paidOut: paidMap.get(ym) || 0 }));
 
   const [projects] = await pool.query(
     `SELECT p.id, p.code, p.title, p.status, p.archived_at, mu.full_name AS manager_name,
