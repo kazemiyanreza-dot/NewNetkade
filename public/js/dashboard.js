@@ -22,7 +22,7 @@ PAGES.dashboard = async () => {
 
   if (f) {
     html += `<div class="stats-grid">
-      ${statCard("دریافتی این ماه", money(f.receivedThisMonth), "وجه Received شده از مشتریان", "↓")}
+      ${statCard("دریافتی این ماه", money(f.receivedThisMonth), "وجه دریافت‌شده از مشتریان", "↓")}
       ${statCard("پرداختی این ماه", money(f.paidThisMonth), "پرداخت به پیمانکاران و تأمین‌کنندگان", "↑")}
       ${statCard("وظایف در حال انجام", faDigits(d.tasks.inProgress), `${faDigits(d.tasks.pending)} مورد در انتظار/جدید`, "◔")}
       ${statCard("واحدهای کم‌موجودی", inv ? faDigits(inv.lowStock) : "—", inv ? `ارزش تقریبی انبار: ${money(inv.stockValue)}` : "دسترسی انبار ندارید", "▤")}
@@ -86,7 +86,7 @@ PAGES.reports = async () => {
 
   html += `<div class="stats-grid">
     ${statCard("فروش (فاکتور صادرشده)", money(f.invoiced), `${faDigits(f.invoiceCount)} فاکتور در بازه`, "⇄")}
-    ${statCard("دریافتی", money(f.received), "وجه Received شده در بازه", "↓")}
+    ${statCard("دریافتی", money(f.received), "وجه دریافت‌شده در بازه", "↓")}
     ${statCard("پرداختی", money(f.paidOut), "پرداخت به اشخاص در بازه", "↑")}
     ${statCard("خالص جریان نقدی", money(f.netCash), `کل مطالبات تاکنون: ${money(f.receivablesAllTime)}`, "◈")}
   </div>`;
