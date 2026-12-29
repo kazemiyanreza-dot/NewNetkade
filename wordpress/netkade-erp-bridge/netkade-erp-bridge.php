@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Netkade ERP Bridge
  * Description: پل سبک و بدون بار اضافه برای ارسال سفارش‌های گرویتی‌فرم (Gravity Forms) به ERP نتکده. ارسال وب‌هوک امضاشده (HMAC) پس از ثبت فرم و پرداخت موفق، همگام‌سازی درخواستی (Pull) با تأیید (Ack)، تلاش مجدد با WP-Cron و پاک‌سازی خودکار اطلاعات شخصی پس از مهلت تعیین‌شده و پس از تأیید ERP.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Author: Netkade
  * Text Domain: netkade-erp-bridge
  * Requires PHP: 8.0
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class NK_ERP_Bridge {
 
-	const VERSION        = '1.0.0';
+	const VERSION        = '1.0.1';
 	const OPTION         = 'nk_erp_bridge_settings';
 	const STATUS_OPTION  = 'nk_erp_bridge_status';
 	const DB_VERSION     = 'nk_erp_bridge_db_version';
@@ -373,20 +373,53 @@ final class NK_ERP_Bridge {
 		return strtolower( preg_replace( '/^www\./i', '', $host ) );
 	}
 
-	private static function to_iso( $mysql_date ) {
+	private static function to_iso( $mysql_date, $assume_utc = false ) {
 		$value = trim( (string) $mysql_date );
 		if ( '' === $value ) {
 			return null;
 		}
 		try {
-			$dt = new DateTime( $value, wp_timezone() );
+			// Gravity Forms stores `date_created` in UTC; `current_time('mysql')` is already local.
+			$tz = $assume_utc ? new DateTimeZone( 'UTC' ) : wp_timezone();
+			$dt = new DateTime( $value, $tz );
 			return $dt->format( 'c' );
 		} catch ( Exception $e ) {
 			return null;
 		}
 	}
 
-	private static function collect_field( $field, $entry, &$fields, &$meta ) {
+	/**
+	 * Raw submitted values keyed by real Gravity Forms field/input id.
+	 * Some site plugins re-index the saved entry (so `$entry` keys become positional 0..N); the raw
+	 * `$_POST` still uses the real ids (`input_{form_id}_{field_id}`), so we prefer it when present.
+	 */
+	private static function posted_values( $form_id ) {
+		$out = array();
+		if ( empty( $_POST ) || ! is_array( $_POST ) ) {
+			return $out;
+		}
+		$prefix = 'input_' . (int) $form_id . '_';
+		foreach ( $_POST as $key => $value ) {
+			$key = (string) $key;
+			if ( 0 !== strpos( $key, $prefix ) ) {
+				continue;
+			}
+			$id = substr( $key, strlen( $prefix ) );
+			if ( ! preg_match( '/^\d+(\.\d+)?$/', $id ) ) {
+				continue;
+			}
+			$out[ $id ] = $value;
+		}
+		return $out;
+	}
+
+	private static function collect_field( $field, $entry, $posted, &$fields, &$meta ) {
+		$get = static function ( $key ) use ( $entry, $posted ) {
+			if ( is_array( $posted ) && array_key_exists( $key, $posted ) ) {
+				return $posted[ $key ];
+			}
+			return self::rgar( $entry, $key );
+		};
 		$type = sanitize_key( (string) self::field_prop( $field, 'type', 'text' ) );
 		$skip = array( 'html', 'section', 'page', 'captcha', 'hcaptcha', 'turnstile', 'recaptcha', 'password' );
 		if ( in_array( $type, $skip, true ) ) {
@@ -414,7 +447,7 @@ final class NK_ERP_Bridge {
 					'label' => '' !== $input_label ? $input_label : ( '' !== $label ? $label : $input_id ),
 					'type'  => $type,
 				);
-				$val = self::clean_field_value( self::rgar( $entry, $input_id ) );
+				$val = self::clean_field_value( $get( $input_id ) );
 				if ( '' !== $val ) {
 					$fields[ $input_id ] = $val;
 				}
@@ -422,7 +455,7 @@ final class NK_ERP_Bridge {
 			}
 		}
 		// Simple fields and compound fields that store a combined value under the field ID.
-		$val = self::clean_field_value( self::rgar( $entry, $field_id ) );
+		$val = self::clean_field_value( $get( $field_id ) );
 		if ( '' !== $val || ! $added ) {
 			$exists = false;
 			foreach ( $meta as $m ) {
@@ -449,20 +482,25 @@ final class NK_ERP_Bridge {
 		$entry_id   = (int) self::rgar( $entry, 'id' );
 		$form_title = isset( $form['title'] ) ? sanitize_text_field( wp_strip_all_tags( (string) $form['title'] ) ) : '';
 
+		$posted = self::posted_values( $form_id );
 		$fields = array();
 		$meta   = array();
 		if ( ! empty( $form['fields'] ) && is_array( $form['fields'] ) ) {
 			foreach ( $form['fields'] as $field ) {
-				self::collect_field( $field, $entry, $fields, $meta );
+				self::collect_field( $field, $entry, $posted, $fields, $meta );
 			}
 		}
-		// Fallback: any numeric field key present in the entry that was not listed on the form object.
-		foreach ( $entry as $key => $value ) {
-			$key = (string) $key;
-			if ( preg_match( '/^\d+(\.\d+)?$/', $key ) && ! isset( $fields[ $key ] ) ) {
-				$val = self::clean_field_value( $value );
-				if ( '' !== $val ) {
-					$fields[ $key ] = $val;
+		// Fallback only when the raw POST was unavailable (e.g. a payment/IPN callback): pull any
+		// numeric field key present on the saved entry that the form object did not list. When the
+		// raw POST is available we skip it, because plugins that re-index the entry produce junk keys.
+		if ( empty( $posted ) ) {
+			foreach ( $entry as $key => $value ) {
+				$key = (string) $key;
+				if ( preg_match( '/^\d+(\.\d+)?$/', $key ) && ! isset( $fields[ $key ] ) ) {
+					$val = self::clean_field_value( $value );
+					if ( '' !== $val ) {
+						$fields[ $key ] = $val;
+					}
 				}
 			}
 		}
@@ -500,8 +538,9 @@ final class NK_ERP_Bridge {
 			'payment_method' => self::substr_safe( trim( $payment_method ), 0, 60 ),
 			'amount'         => $amount > 0 ? round( $amount, 2 ) : 0,
 			'currency'       => self::substr_safe( $currency, 0, 10 ),
-			'created_at'     => self::to_iso( self::rgar( $entry, 'date_created' ) ),
+			'created_at'     => self::to_iso( self::rgar( $entry, 'date_created' ), true ),
 			'updated_at'     => self::to_iso( current_time( 'mysql' ) ),
+			'time_basis'     => 'local',
 			'fields'         => (object) $fields,
 			'field_meta'     => $meta,
 		);

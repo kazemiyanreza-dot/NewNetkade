@@ -922,6 +922,14 @@ router.get("/api/orders/admin/settings", authRequired, requirePerm("orders.admin
   );
   const [users] = await pool.query("SELECT id, full_name, role FROM users WHERE is_active = 1 ORDER BY full_name, id");
   const [formRows] = await pool.query("SELECT * FROM order_forms ORDER BY form_id");
+  const [sampleRows] = await pool.query(
+    `SELECT o.external_form_id AS form_id, o.fields_json
+       FROM service_orders o
+       JOIN (SELECT external_form_id, MAX(id) AS max_id FROM service_orders WHERE external_form_id IS NOT NULL GROUP BY external_form_id) t
+         ON t.max_id = o.id`
+  );
+  const samplesByForm = {};
+  for (const r of sampleRows) samplesByForm[String(r.form_id)] = parseJson(r.fields_json, {}) || {};
   const [logs] = await pool.query("SELECT id, direction, ref, ok, http_code, message, created_at FROM bridge_log ORDER BY id DESC LIMIT 30");
 
   const typesOut = types.map((t) => ({
@@ -937,7 +945,8 @@ router.get("/api/orders/admin/settings", authRequired, requirePerm("orders.admin
     ...f,
     field_map: parseJson(f.field_map, {}) || {},
     field_meta: parseJson(f.field_meta, []) || [],
-    field_labels: parseJson(f.field_labels, {}) || {}
+    field_labels: parseJson(f.field_labels, {}) || {},
+    samples: samplesByForm[String(f.form_id)] || {}
   }));
   const bridge = bridgeConfig();
   let cursor = 0;
@@ -1176,10 +1185,50 @@ router.put("/api/orders/admin/forms/:formId", authRequired, requirePerm("orders.
     let assigned = 0;
     let resynced = 0;
     if (orderTypeId) assigned = await assignUnmappedOrders(conn, formId, orderTypeId, req.user.id);
-    if (newFieldMap) resynced = await resyncFormOrders(conn, formId, newFieldMap);
+    if (newFieldMap) resynced = await resyncFormOrders(conn, formId, newFieldMap, { realign: true });
     await audit(conn, req.user.id, "order_form_updated", "order_form", formId, { orderTypeId: orderTypeId || null, assigned, resynced });
   });
   res.json({ ok: true });
+}));
+
+// Re-align a form's existing orders onto real Gravity Forms field ids and re-derive the customer
+// columns. Fixes legacy orders that stored the bridge's positional keys (garbage name/phone).
+router.post("/api/orders/admin/forms/:formId/resync", authRequired, requirePerm("orders.admin"), asyncRoute(async (req, res) => {
+  const formId = positiveInt(req.params.formId, "شناسه فرم");
+  const result = await withTransaction(async (conn) => {
+    const [rows] = await conn.execute("SELECT form_id, field_map FROM order_forms WHERE form_id = ? LIMIT 1", [formId]);
+    if (!rows.length) throw notFound("این فرم ثبت نشده است.");
+    const updated = await resyncFormOrders(conn, formId, parseJson(rows[0].field_map, {}) || {}, { realign: true });
+    return { formId, updated };
+  });
+  res.json({ ok: true, ...result });
+}));
+
+// One-shot maintenance: correct the stored clocks of legacy orders (the bridge mislabelled Gravity
+// Forms' UTC creation time as local Tehran) and re-align + rebuild every form's orders. The clock
+// shift is guarded by a settings flag so a repeated call never double-shifts.
+router.post("/api/orders/admin/maintenance", authRequired, requirePerm("orders.admin"), asyncRoute(async (req, res) => {
+  const pool = getPool();
+  let clockFixed = 0;
+  if (String(await getSetting(pool, "orders_clock_fix_v1", "")) !== "1") {
+    const [r] = await pool.execute(
+      `UPDATE service_orders
+          SET source_created_at = DATE_ADD(source_created_at, INTERVAL 210 MINUTE)
+        WHERE source = 'wordpress' AND source_created_at IS NOT NULL
+          AND TIMESTAMPDIFF(MINUTE, source_created_at, created_at) BETWEEN 150 AND 280`
+    );
+    clockFixed = r.affectedRows || 0;
+    await setSetting(pool, "orders_clock_fix_v1", "1");
+  }
+  const [forms] = await pool.query("SELECT form_id, field_map FROM order_forms ORDER BY form_id");
+  const results = [];
+  for (const f of forms) {
+    const updated = await withTransaction((conn) =>
+      resyncFormOrders(conn, f.form_id, parseJson(f.field_map, {}) || {}, { realign: true }));
+    results.push({ form_id: Number(f.form_id), updated });
+  }
+  await audit(pool, req.user.id, "orders_maintenance", "order", null, { clockFixed, forms: results.length });
+  res.json({ ok: true, clockFixed, results });
 }));
 
 router.put("/api/orders/admin/settings", authRequired, requirePerm("orders.admin"), asyncRoute(async (req, res) => {

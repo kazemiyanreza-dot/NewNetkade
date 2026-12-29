@@ -1091,12 +1091,12 @@ async function ordersSettingsHtml() {
       <td>${Number(f.is_active) === 1 ? pill("فعال", "good") : pill("غیرفعال", "")}${Number(f.auto_detected) === 1 ? ` ${pill("تشخیص خودکار", "info")}` : ""}</td>
       <td class="wrap">${mapText}</td>
       <td>${f.last_received_at ? faDateTime(f.last_received_at) : "—"}</td>
-      <td><button type="button" class="btn sm ghost" data-action="order-form-edit" data-form-id="${f.form_id}">ویرایش نگاشت</button></td>
+      <td><button type="button" class="btn sm ghost" data-action="order-form-edit" data-form-id="${f.form_id}">ویرایش نگاشت</button> <button type="button" class="btn sm ghost" data-action="order-form-resync" data-form-id="${f.form_id}">همگام‌سازی</button></td>
     </tr>`;
   }).join("");
   const formsPanel = `<div class="panel">
-    <div class="panel-head"><h4>فرم‌های وردپرس (Gravity Forms) و نگاشت فیلدها</h4><button type="button" class="btn primary sm" data-action="order-form-new">+ افزودن فرم</button></div>
-    <p class="muted" style="margin-bottom:10px">هر فرم سایت به یک «نوع سفارش» متصل می‌شود و شناسهٔ فیلدهای نام، موبایل، کد ملی، آدرس و مختصات در «نگاشت فیلدها» مشخص می‌شود. اگر فرمی هنوز ثبت نشده باشد، با اولین ارسال به‌صورت خودکار با تشخیص حدسی ساخته می‌شود و برای تعیین نوع در صف «بدون نوع» مدیر قرار می‌گیرد.</p>
+    <div class="panel-head"><h4>فرم‌های وردپرس (Gravity Forms) و نگاشت فیلدها</h4><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-action="orders-maintenance">اصلاح همهٔ سفارش‌های قدیمی</button><button type="button" class="btn primary sm" data-action="order-form-new">+ افزودن فرم</button></div></div>
+    <p class="muted" style="margin-bottom:10px">هر فرم سایت به یک «نوع سفارش» متصل می‌شود و در «ویرایش نگاشت» مشخص می‌کنید کدام فیلدِ فرم، نام مشتری، شمارهٔ موبایل، کد ملی، آدرس و استان است. در پنجرهٔ ویرایش، هر فیلد همراه «نمونهٔ آخرین مقدار» نمایش داده می‌شود تا انتخاب ساده باشد. اگر فرمی هنوز ثبت نشده باشد، با اولین ارسال به‌صورت خودکار ساخته می‌شود.</p>
     <div class="table-wrap"><table class="data-table">
       <thead><tr><th>شناسه فرم</th><th>عنوان</th><th>نوع سفارش</th><th>وضعیت</th><th>نگاشت فیلدها</th><th>آخرین دریافت</th><th>عملیات</th></tr></thead>
       <tbody>${formRows || emptyRow(7, "هنوز فرمی از سایت دریافت نشده است.")}</tbody>
@@ -1283,28 +1283,50 @@ ACTIONS["order-form-edit"] = (el) => {
     .map((t) => opt(t.id, t.title, f.order_type_id || "")).join("");
   const map = f.field_map || {};
   const labelOverrides = f.field_labels || {};
-  const metaRows = (f.field_meta || []).map((m) => {
+  const samples = f.samples || {};
+  const meta = f.field_meta || [];
+  const sampleOf = (id) => {
+    const v = samples[String(id)];
+    return v === undefined || v === null || String(v).trim() === "" ? "" : String(v);
+  };
+  const labelOf = (m) => {
     const id = String(m.id);
-    const cur = labelOverrides[id] !== undefined && labelOverrides[id] !== null ? labelOverrides[id] : (m.label || "");
-    return `<tr><td class="mono">${esc(id)}</td><td><input name="lbl_${esc(id)}" maxlength="190" value="${esc(cur)}" placeholder="عنوان فیلد"></td><td>${esc(m.type || "")}</td></tr>`;
+    return labelOverrides[id] !== undefined && labelOverrides[id] !== null ? labelOverrides[id] : (m.label || m.type || id);
+  };
+  // Dropdown of the form's real fields (id + label + a live sample value) so the admin just picks
+  // the right field instead of guessing a Gravity Forms id.
+  const optionsFor = (selected) => {
+    const sel = selected !== undefined && selected !== null ? String(selected) : "";
+    const rows = meta.map((m) => {
+      const id = String(m.id);
+      const sample = sampleOf(id);
+      const text = `#${id} — ${labelOf(m)}${sample ? "  ▪ نمونه: " + sample.slice(0, 45) : ""}`;
+      return `<option value="${esc(id)}" ${id === sel ? "selected" : ""}>${esc(text)}</option>`;
+    }).join("");
+    return `<option value="">— نامشخص —</option>${rows}`;
+  };
+  const mapSelects = ORDER_FIELD_MAP_FIELDS.map(([key, label]) =>
+    `<label class="field">${esc(label)}<select name="fm_${key}">${optionsFor(map[key])}</select></label>`).join("");
+  const metaRows = meta.map((m) => {
+    const id = String(m.id);
+    const sample = sampleOf(id);
+    return `<tr><td class="mono">${esc(id)}</td><td><input name="lbl_${esc(id)}" maxlength="190" value="${esc(labelOf(m))}" placeholder="عنوان فیلد"></td><td>${esc(m.type || "")}</td><td class="wrap">${sample ? esc(sample.slice(0, 90)) : "—"}</td></tr>`;
   }).join("");
   const html = `<div class="form-grid">
     <label class="field wide">عنوان فرم<input name="formTitle" maxlength="190" value="${esc(f.form_title || "")}"></label>
     <label class="field">نوع سفارش<select name="orderTypeId">${opt("", "بدون نوع (نیازمند تعیین نوع)", f.order_type_id || "")}${typeOpts}</select></label>
     <div class="field"><span>وضعیت</span><label style="display:flex;align-items:center;gap:7px;font-size:12px;color:#26364f"><input type="checkbox" name="isActive" ${Number(f.is_active) === 1 ? "checked" : ""}> فرم فعال باشد</label></div>
-    <div class="field wide"><span>نگاشت فیلدها (شناسهٔ فیلد Gravity Forms برای هر مورد؛ خالی = نامشخص)</span>
-      <div class="form-grid three">
-        ${ORDER_FIELD_MAP_FIELDS.map(([key, label]) => `<label class="field">${esc(label)}<input name="fm_${key}" maxlength="40" value="${esc(map[key] !== undefined && map[key] !== null ? String(map[key]) : "")}" placeholder="مثلاً 1 یا 6.1"></label>`).join("")}
-      </div>
-      <small>در صورت نامشخص بودن شناسه‌ها، می‌توانید آن‌ها را از ستون «شناسه فیلد» جدول زیر بردارید.</small>
-    </div>
-    <div class="field wide"><span>عنوان فیلدهای فرم (قابل ویرایش — این عنوان‌ها در همهٔ سفارش‌های این فرم نمایش داده می‌شوند)</span>
-      ${metaRows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>شناسه</th><th>عنوان (قابل ویرایش)</th><th>نوع</th></tr></thead><tbody>${metaRows}</tbody></table></div>` : `<div class="alert info">هنوز داده‌ای از این فرم دریافت نشده است. پس از اولین دریافت یا همگام‌سازی، فیلدها اینجا نمایش داده می‌شوند و می‌توانید عنوان‌شان را ویرایش کنید.</div>`}
-    </div>
-    <div class="field wide"><span>نکته</span><small>ذخیرهٔ این فرم باعث می‌شود تشخیص خودکار فیلدها غیرفعال شود. سفارش‌های بدون نوعِ قبلیِ همین فرم، پس از انتخاب نوع به‌صورت خودکار به آن نوع متصل می‌شوند.</small></div>
-  </div>`;
+  </div>
+  <div class="alert info" style="margin:6px 0 12px">برای هر مورد، از فهرست بازشو فیلد درست فرم را انتخاب کنید. کنار هر گزینه «نمونهٔ» آخرین مقدار ثبت‌شدهٔ آن فیلد نوشته شده تا راحت تشخیص دهید کدام فیلد نام مشتری، شمارهٔ همراه، کد ملی یا استان است.</div>
+  <div class="field wide"><span>نگاشت فیلدهای مشتری</span>
+    <div class="form-grid three">${mapSelects}</div>
+  </div>
+  <div class="field wide"><span>عنوان فیلدهای فرم (قابل ویرایش — در همهٔ سفارش‌های این فرم اعمال می‌شود)</span>
+    ${metaRows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>شناسه</th><th>عنوان (قابل ویرایش)</th><th>نوع</th><th>نمونهٔ آخرین مقدار</th></tr></thead><tbody>${metaRows}</tbody></table></div>` : `<div class="alert info">هنوز داده‌ای از این فرم دریافت نشده است. پس از اولین دریافت یا همگام‌سازی، فیلدها اینجا نمایش داده می‌شوند.</div>`}
+  </div>
+  <div class="field wide"><span>اصلاح سفارش‌های قبلی</span><small>با ذخیره، سفارش‌های بدون نوعِ همین فرم به نوع انتخابی متصل می‌شوند و نام/تلفن/کد ملی/استان آن‌ها از نو از دادهٔ فرم استخراج می‌شود.</small></div>`;
   openModal({
-    title: `ویرایش فرم #${faDigits(formId)}`,
+    title: `ویرایش نگاشت فرم #${faDigits(formId)}`,
     wide: true,
     html,
     submitText: "ذخیره نگاشت فرم",
@@ -1317,9 +1339,9 @@ ACTIONS["order-form-edit"] = (el) => {
       const payload = {
         orderTypeId: fd.get("orderTypeId") ? Number(fd.get("orderTypeId")) : "",
         formTitle: String(fd.get("formTitle") || "").trim(),
-        isActive: Boolean(form.querySelector("[name=isActive]").checked)
+        isActive: Boolean(form.querySelector("[name=isActive]").checked),
+        fieldMap
       };
-      if (Object.keys(fieldMap).length) payload.fieldMap = fieldMap;
       const labelInputs = $$('[name^="lbl_"]', form);
       if (labelInputs.length) {
         const fieldLabels = {};
@@ -1332,7 +1354,30 @@ ACTIONS["order-form-edit"] = (el) => {
       }
       await PUT(`/api/orders/admin/forms/${formId}`, payload);
       closeModal();
-      toast("نگاشت فرم ذخیره شد.");
+      toast("نگاشت فرم ذخیره و سفارش‌های قبلی اصلاح شد.");
+      await renderPage();
+    }
+  });
+};
+
+ACTIONS["order-form-resync"] = async (el) => {
+  const formId = Number(el.dataset.formId);
+  try {
+    const r = await POST(`/api/orders/admin/forms/${formId}/resync`, {});
+    toast(`سفارش‌های این فرم اصلاح شد (${faDigits((r && r.updated) || 0)} مورد).`);
+    await renderPage();
+  } catch (e) { toast(e.message || "خطا در همگام‌سازی", "error"); }
+};
+
+ACTIONS["orders-maintenance"] = () => {
+  openModal({
+    title: "اصلاح سفارش‌های قدیمی",
+    html: `<div class="alert warn" style="margin:0">این عملیات ساعت ثبت سفارش‌های قدیمی را اصلاح می‌کند و نام/تلفن/کد ملی/استان همهٔ سفارش‌ها را از نو از دادهٔ فرم می‌سازد. عملیات فقط یک‌بار اثر می‌گذارد و تکرار آن بی‌خطر است.</div>`,
+    submitText: "شروع اصلاح",
+    async onSubmit() {
+      const r = await POST("/api/orders/admin/maintenance", {});
+      closeModal();
+      toast(`اصلاح انجام شد — ساعت‌های اصلاح‌شده: ${faDigits((r && r.clockFixed) || 0)}`);
       await renderPage();
     }
   });

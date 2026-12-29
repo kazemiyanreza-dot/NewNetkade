@@ -38,9 +38,17 @@ const FIELD_MAP_KEYS = ["name", "phone", "national_id", "address", "province", "
 
 /* ------------------------------ small utilities ------------------------------ */
 
-function toTehranMysql(value) {
+function toTehranMysql(value, { assumeUtcWallClock = false } = {}) {
   if (!value) return null;
-  const d = value instanceof Date ? value : new Date(value);
+  let d;
+  // The WordPress bridge formats Gravity Forms' `date_created` (which is UTC) but labels it with
+  // the site timezone, so the wall-clock part is really UTC. When the payload does not declare a
+  // local clock basis we reinterpret that wall clock as UTC and convert it to Tehran properly.
+  if (assumeUtcWallClock && typeof value === "string") {
+    const m = value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+    if (m) d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`);
+  }
+  if (!d) d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return null;
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit",
@@ -166,6 +174,166 @@ async function logBridge(db, { direction, ref = null, ok = true, httpCode = null
 
 /* ------------------------------ field mapping ------------------------------ */
 
+// The bridge sends two parallel structures: `field_meta` (real Gravity Forms field ids +
+// labels + types, in form order) and `fields` (the values). Some site stacks re-index the
+// Gravity Forms entry, so the values arrive under positional keys 0..N instead of the real
+// field ids. To keep mapping usable we re-align the positional value block to the meta list
+// (answered simple fields appear in form order) with a weighted sequence alignment.
+
+const IRAN_PROVINCES = new Set([
+  "آذربایجان شرقی", "آذربایجان غربی", "اردبیل", "اصفهان", "البرز", "ایلام", "بوشهر", "تهران",
+  "چهارمحال و بختیاری", "خراسان جنوبی", "خراسان رضوی", "خراسان شمالی", "خوزستان", "زنجان",
+  "سمنان", "سیستان و بلوچستان", "فارس", "قزوین", "قم", "کردستان", "کرمان", "کرمانشاه",
+  "کهگیلویه و بویراحمد", "گلستان", "گیلان", "لرستان", "مازندران", "مرکزی", "هرمزگان", "همدان", "یزد"
+]);
+
+const PLAIN_KEY_RE = /^\d+$/;
+const DOTTED_KEY_RE = /^\d+(\.\d+)+$/;
+// Words that never appear in a natural person's name but do appear in choice/label-like answers;
+// used to keep generic sentences (e.g. «ثبت نام اینترنت مخابرات») out of the name slots.
+const NAME_STOPWORDS = /ثبت|نام|درخواست|سرویس|پرداخت|مخابرات|خدمات|اینترنت|تلفن|همراه|موبایل|آدرس|استان|مشاوره|مالکیت|دسترسی|امکان|بسته|کاربری|واحد|محل|شماره|مبلغ|دارم|دارید|هستم|نیاز|خیر|بله|منزل|ساختمان/;
+
+function classifyValue(raw) {
+  const value = String(raw == null ? "" : raw).trim();
+  const latin = toLatinDigits(value);
+  const digits = latin.replace(/[^\d]/g, "");
+  const hasLetter = /[\u0600-\u06FFA-Za-z]/.test(latin);
+  const words = latin.split(/\s+/).filter(Boolean);
+  return {
+    value, latin, digits, hasLetter, len: latin.length, words: words.length,
+    mobile: !hasLetter && /^09\d{9}$/.test(digits),
+    landline: !hasLetter && /^0[1-8]\d{8,9}$/.test(digits),
+    natId: !hasLetter && /^\d{10}$/.test(digits),
+    postal: !hasLetter && /^\d{10}$/.test(digits),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(latin),
+    province: IRAN_PROVINCES.has(latin),
+    email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(latin),
+    url: /https?:\/\//i.test(latin)
+  };
+}
+
+function fieldExpectation(meta) {
+  const label = String((meta && meta.label) || "");
+  const type = String((meta && meta.type) || "").toLowerCase();
+  if (type === "fileupload" || type === "post_image" || /فایل|بارگذاری|آپلود|upload/i.test(label)) return "file";
+  if (/کد\s*ملی|national/i.test(label) || type === "ir_national_id") return "national_id";
+  if (/کد\s*پستی|کدپستی|postal/i.test(label)) return "postal";
+  if (/همراه|موبایل|mobile/i.test(label)) return "mobile";
+  if (type === "phone" || /تلفن|شماره\s*ثابت|شماره\s*تلفن/i.test(label)) return "landline";
+  if (type === "email" || /ایمیل|email/i.test(label)) return "email";
+  if (type === "date" || /تاریخ|date/i.test(label)) return "date";
+  if (/استان|province|state/i.test(label)) return "province";
+  if (/آدرس|نشانی|address/i.test(label)) return "address";
+  if (/نام|name/i.test(label) || type === "name") return "name";
+  if (type === "hidden" || type === "website") return "url";
+  if (type === "select" || type === "radio" || type === "checkbox" || type === "multiselect") return "choice";
+  return "text";
+}
+
+function scoreFieldValue(meta, raw) {
+  const v = classifyValue(raw);
+  if (!v.latin) return -1e9;
+  switch (fieldExpectation(meta)) {
+    case "mobile": return v.mobile ? 14 : (v.landline ? 2 : (v.hasLetter ? -9 : -3));
+    case "landline": return v.landline ? 14 : (v.mobile ? 3 : (v.hasLetter ? -9 : -3));
+    case "national_id": return v.natId ? 12 : (v.url ? -9 : (v.digits.length >= 8 && v.digits.length <= 12 ? 1 : -6));
+    case "postal": return v.postal ? 8 : (v.hasLetter ? -7 : 0);
+    case "date": return v.date ? 14 : (v.hasLetter ? -9 : -5);
+    case "province": return v.province ? 14 : (!v.url && !v.digits && v.hasLetter && v.words <= 3 && v.len <= 22 ? 3 : -7);
+    case "email": return v.email ? 12 : -6;
+    case "address": return (!v.url && !v.date && v.len >= 12) ? 10 : ((v.url || v.len < 8) ? -3 : 1);
+    case "name": {
+      if (v.digits || v.url || !v.hasLetter) return -9;
+      if (NAME_STOPWORDS.test(v.latin)) return -2;
+      if (v.words <= 3 && v.len <= 40) return 12;
+      if (v.len <= 45) return 5;
+      return -2;
+    }
+    case "file": return v.url ? 14 : (v.hasLetter ? 1 : 0);
+    case "url": return v.url ? 14 : (v.len > 6 && /[A-Za-z0-9]/.test(v.latin) ? 1 : -3);
+    case "choice": return (!v.url && v.hasLetter && v.words <= 12 && v.len <= 60) ? 4 : (v.url ? -9 : (v.digits.length === 10 ? 1 : 0));
+    default: return v.url ? -6 : (v.hasLetter ? 4 : (v.digits.length > 6 ? -1 : 1));
+  }
+}
+
+const STRUCTURAL_FIELD_TYPES = new Set(["html", "section", "page", "submit", "captcha", "hcaptcha", "turnstile", "recaptcha", "password"]);
+
+/**
+ * Map a bridge payload's `fields` onto real Gravity Forms field ids.
+ *
+ * The WordPress bridge reads the Gravity Forms entry, and on this site the entry is re-indexed
+ * by another plugin, so the values arrive under positional keys (`"0".."N"`, the answered fields
+ * in form order) instead of the real field ids. The `field_meta` list, however, carries the real
+ * ids + labels + types in form order. We rebuild the real keys by:
+ *  - copying dotted sub-input keys (e.g. `1.3`, `9.2`) verbatim (those keep real ids), and
+ *  - aligning the contiguous positional value block to the meta list with a weighted
+ *    edit-distance alignment driven by value classification (mobile/landline/national id/date/…).
+ *
+ * When the keys already look like real ids (no positional block starting at 0) nothing is guessed.
+ */
+function alignFieldsToMeta(fields, meta) {
+  const raw = fields && typeof fields === "object" ? fields : {};
+  const out = {};
+  const metaList = (Array.isArray(meta) ? meta : []).filter((m) => m && m.id);
+
+  // Real ids appear verbatim for compound sub-inputs (product price, name first/last, location…).
+  for (const [k, val] of Object.entries(raw)) {
+    if (DOTTED_KEY_RE.test(k) && val !== null && val !== undefined && String(val).trim() !== "") out[k] = String(val);
+  }
+
+  // The answer sequence: contiguous integer keys starting at 0 (a second offset duplicate block,
+  // when present, is intentionally ignored).
+  const positional = [];
+  for (let i = 0; ; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(raw, String(i))) break;
+    const val = raw[String(i)];
+    positional.push(val === null || val === undefined ? "" : String(val).trim());
+  }
+  if (positional.length < 1) return { ...raw }; // already real ids — keep as-is
+
+  // Candidates: meta fields that can actually carry an answer, in form order.
+  const dottedParents = new Set();
+  for (const m of metaList) if (DOTTED_KEY_RE.test(String(m.id))) dottedParents.add(String(m.id).split(".")[0]);
+  const candidates = metaList.filter((m) => {
+    const id = String(m.id);
+    if (!PLAIN_KEY_RE.test(id)) return false;                        // dotted handled above
+    if (dottedParents.has(id)) return false;                         // compound field -> values are dotted
+    if (STRUCTURAL_FIELD_TYPES.has(String(m.type || "").toLowerCase())) return false;
+    return true;
+  });
+  if (candidates.length < 1) return out;
+
+  const n = positional.length;
+  const m = candidates.length;
+  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  const op = Array.from({ length: n + 1 }, () => new Array(m + 1).fill("skipAns"));
+  for (let j = 0; j <= m; j += 1) op[0][j] = "skipCand";
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      let best = dp[i - 1][j];
+      let bestOp = "skipAns";
+      if (dp[i][j - 1] > best) { best = dp[i][j - 1]; bestOp = "skipCand"; }
+      const sc = scoreFieldValue(candidates[j - 1], positional[i - 1]) - j * 1e-4;
+      if (dp[i - 1][j - 1] + sc > best) { best = dp[i - 1][j - 1] + sc; bestOp = "match"; }
+      dp[i][j] = best;
+      op[i][j] = bestOp;
+    }
+  }
+  let i = n;
+  let j = m;
+  const pairs = [];
+  while (i > 0 && j > 0) {
+    const o = op[i][j];
+    if (o === "match") { pairs.push([String(candidates[j - 1].id), positional[i - 1]]); i -= 1; j -= 1; }
+    else if (o === "skipCand") { j -= 1; }
+    else { i -= 1; }
+  }
+  for (const [id, val] of pairs) {
+    if (val !== null && val !== undefined && String(val).trim() !== "") out[id] = val;
+  }
+  return out;
+}
+
 function autoDetectFieldMap(fieldMeta) {
   const items = Array.isArray(fieldMeta) ? fieldMeta : [];
   const pick = (re, excludeRe = null) => {
@@ -176,11 +344,15 @@ function autoDetectFieldMap(fieldMeta) {
     return hit ? String(hit.id) : "";
   };
   const map = {};
+  const byType = (type, suffix) => {
+    const hit = items.find((f) => String(f.type || "").toLowerCase() === type && String(f.id || "").endsWith(`.${suffix}`));
+    return hit ? String(hit.id) : "";
+  };
   map.phone = pick(/موبایل|همراه|mobile|phone/i) || pick(/تلفن تماس|شماره تماس/);
   map.national_id = pick(/کد\s*ملی|national\s*id/i);
   map.province = pick(/استان|province|state/i);
-  map.latitude = pick(/عرض جغرافیایی|latitude|\blat\b/i) || pick(/^.*\.1$/, /^$/);
-  map.longitude = pick(/طول جغرافیایی|longitude|\blng\b|\blon\b/i) || pick(/^.*\.2$/, /^$/);
+  map.latitude = pick(/عرض جغرافیایی|latitude/i) || byType("teeweb_location", "1");
+  map.longitude = pick(/طول جغرافیایی|longitude/i) || byType("teeweb_location", "2");
   map.address = pick(/آدرس|نشانی|address/i, /ایمیل|email/i);
   map.email = pick(/ایمیل|email/i);
   map.name = pick(/نام و نام خانوادگی|نام کامل|full\s*name|^نام$/i, /کاربری|username|نام شرکت|نام پدر/i)
@@ -196,8 +368,19 @@ function extractCustomer(fields, fieldMap) {
   const get = (key) => {
     const id = map[key];
     if (!id) return "";
-    const v = fields ? fields[String(id)] : "";
-    return v === undefined || v === null ? "" : String(v).trim();
+    const direct = fields ? fields[String(id)] : "";
+    if (direct !== undefined && direct !== null && String(direct).trim() !== "") return String(direct).trim();
+    // Compound field (e.g. a name split into prefix/first/middle/last): join its sub-inputs in order.
+    const parts = [];
+    for (const k of Object.keys(fields || {})) {
+      if (k.startsWith(`${id}.`)) {
+        const order = Number(String(k).slice(String(id).length + 1).split(".")[0]) || 0;
+        const val = fields[k];
+        if (val !== undefined && val !== null && String(val).trim() !== "") parts.push([order, String(val).trim()]);
+      }
+    }
+    parts.sort((a, b) => a[0] - b[0]);
+    return parts.map((p) => p[1]).join(" ").trim();
   };
   const name = clean(get("name"), 190);
   const phone = normalizePhone(get("phone"));
@@ -205,10 +388,32 @@ function extractCustomer(fields, fieldMap) {
   const address = clean(get("address"), 500);
   const province = clean(get("province"), 60);
   const customerLabel = clean(get("customer_label"), 190);
-  const lat = Number(toLatinDigits(get("latitude")).replace(/[^\d.\-]/g, ""));
-  const lng = Number(toLatinDigits(get("longitude")).replace(/[^\d.\-]/g, ""));
-  const latitude = Number.isFinite(lat) && Math.abs(lat) <= 90 && get("latitude") !== "" ? Math.round(lat * 1e7) / 1e7 : null;
-  const longitude = Number.isFinite(lng) && Math.abs(lng) <= 180 && get("longitude") !== "" ? Math.round(lng * 1e7) / 1e7 : null;
+  const num = (raw) => {
+    const s = toLatinDigits(String(raw == null ? "" : raw)).replace(/[^\d.\-]/g, "");
+    if (!/\d/.test(s)) return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.round(n * 1e7) / 1e7 : null;
+  };
+  let latitude = num(get("latitude"));
+  let longitude = num(get("longitude"));
+  if (latitude !== null && Math.abs(latitude) > 90) latitude = null;
+  if (longitude !== null && Math.abs(longitude) > 180) longitude = null;
+  // If the mapped coordinate is empty/unusable (or happens to point at an option/price field),
+  // fall back to any `x.1`/`x.2` sub-input pair that looks like a real latitude/longitude. Location
+  // pickers often expose several such pairs and only one carries the picked point.
+  if (latitude === null || longitude === null) {
+    for (const k of Object.keys(fields || {})) {
+      const m = /^(\d+)\.1$/.exec(k);
+      if (!m) continue;
+      const pLat = num(fields[k]);
+      const pLng = num(fields[`${m[1]}.2`]);
+      if (pLat !== null && pLng !== null && Math.abs(pLat) <= 90 && Math.abs(pLng) <= 180) {
+        latitude = pLat;
+        longitude = pLng;
+        break;
+      }
+    }
+  }
   return { name, phone, nationalId, address, province, customerLabel, latitude, longitude };
 }
 
@@ -278,19 +483,22 @@ async function queueOrderSms(conn, { order, typeRow, event, settings, createdBy 
  * fields_json using a (possibly changed) field map. Only columns whose mapping key exists
  * are touched, so partial maps never wipe previously good values.
  */
-async function resyncFormOrders(conn, formId, fieldMap) {
+async function resyncFormOrders(conn, formId, fieldMap, { realign = false } = {}) {
   const map = fieldMap && typeof fieldMap === "object" ? fieldMap : {};
   const active = ["name", "customer_label", "phone", "national_id", "address", "province", "latitude", "longitude"]
     .filter((key) => map[key]);
   if (!active.length) return 0;
   const [rows] = await conn.execute(
-    "SELECT id, fields_json FROM service_orders WHERE external_form_id = ? ORDER BY id DESC LIMIT 5000",
+    "SELECT id, fields_json, field_meta_json FROM service_orders WHERE external_form_id = ? ORDER BY id DESC LIMIT 5000",
     [formId]
   );
   let updated = 0;
   for (const row of rows) {
-    const fields = parseJson(row.fields_json, {}) || {};
-    if (!Object.keys(fields).length) continue;
+    const storedFields = parseJson(row.fields_json, {}) || {};
+    if (!Object.keys(storedFields).length) continue;
+    // Legacy rows were stored with the bridge's positional keys; re-align them onto real field ids
+    // using the meta captured with the order. Idempotent: already-aligned rows pass through.
+    const fields = realign ? alignFieldsToMeta(storedFields, parseJson(row.field_meta_json, []) || []) : storedFields;
     const c = extractCustomer(fields, map);
     const sets = [];
     const params = [];
@@ -304,6 +512,7 @@ async function resyncFormOrders(conn, formId, fieldMap) {
     if (map.latitude) push("latitude", c.latitude);
     if (map.longitude) push("longitude", c.longitude);
     if (!sets.length) continue;
+    if (realign) { sets.push("fields_json = ?"); params.push(JSON.stringify(fields)); }
     params.push(row.id);
     await conn.execute(`UPDATE service_orders SET ${sets.join(", ")} WHERE id = ?`, params);
     updated += 1;
@@ -328,15 +537,15 @@ async function ingestBridgeItem(item, { via = "push" } = {}) {
   const incomingPayment = item.payment_status === "paid" ? "paid" : item.payment_status === "refunded" ? "refunded" : "unpaid";
   const amountRaw = Number(item.amount);
   const amount = Number.isFinite(amountRaw) && amountRaw > 0 ? Math.round(amountRaw * 100) / 100 : 0;
-  const fields = sanitizeFields(item.fields);
   const fieldMeta = sanitizeFieldMeta(item.field_meta);
+  const fields = alignFieldsToMeta(sanitizeFields(item.fields), fieldMeta);
   const metaJson = JSON.stringify(fieldMeta);
   const formTitle = clean(item.form_title, 190);
   const transactionId = clean(item.transaction_id, 120);
   const paymentMethod = clean(item.payment_method, 60);
   const gatewayStatus = clean(item.gateway_status || item.payment_status || "", 60);
   const currency = clean(item.currency || "IRT", 10) || "IRT";
-  const sourceCreatedAt = toTehranMysql(item.created_at);
+  const sourceCreatedAt = toTehranMysql(item.created_at, { assumeUtcWallClock: item.time_basis !== "local" });
   const settings = await getOrdersSettings(getPool());
   let queued = false;
 
@@ -373,7 +582,7 @@ async function ingestBridgeItem(item, { via = "push" } = {}) {
       );
       formRow = { ...formRow, form_title: formTitle || formRow.form_title, field_map: fieldMap, field_meta: effectiveMeta, auto_detected: autoDetected ? 1 : 0 };
       // Backfill freshly detected fields (e.g. province / customer label) on older orders of this form.
-      if (fieldMapChanged) await resyncFormOrders(conn, formId, fieldMap);
+      if (fieldMapChanged) await resyncFormOrders(conn, formId, fieldMap, { realign: true });
     }
     const fieldMap = parseJson(formRow.field_map, {}) || {};
     const mappedTypeId = Number(formRow.is_active) === 1 && formRow.order_type_id ? Number(formRow.order_type_id) : null;
@@ -624,5 +833,6 @@ module.exports = {
   toTehranMysql, slaDueFrom, normalizePhone, hostOf, faAmount, formatTemplate,
   getSetting, setSetting, getOrdersSettings, logBridge,
   autoDetectFieldMap, extractCustomer, ensureCustomer, queueOrderSms,
+  alignFieldsToMeta,
   ingestBridgeItem, resyncFormOrders, kickNotifications, processNotifications, processAutoSms
 };
