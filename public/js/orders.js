@@ -120,6 +120,7 @@ function orderProvinceCell(r) {
 
 PAGES.orders = async () => {
   clearTimeout(ordersAutoTimer);
+  await loadMapTiles();
   const allowed = ORDER_TABS_META.filter(([k]) => orderTabAllowed(k));
   let tab = state.ordersTab || "queue";
   if (!orderTabAllowed(tab)) tab = allowed.length ? allowed[0][0] : "queue";
@@ -397,14 +398,14 @@ function mapDateInput(id, iso) {
 
 function ordersMapHtml(summary) {
   const f = state.orderFilters || {};
-  const from = f.mapFrom || todayStr();
-  const to = f.mapTo || todayStr();
+  const from = f.mapFrom || "";
+  const to = f.mapTo || "";
   const types = (summary && Array.isArray(summary.types)) ? summary.types : [];
   const toolbar = `<div class="panel">
     <div class="panel-head"><h4>نقشه سراسری درخواست‌ها</h4><span>همهٔ درخواست‌های دارای موقعیت مکانی در بازهٔ دلخواه شما</span></div>
     <div class="toolbar" style="align-items:flex-end;flex-wrap:wrap;gap:10px">
-      <label class="field">از تاریخ${mapDateInput("mapFrom", from)}</label>
-      <label class="field">تا تاریخ${mapDateInput("mapTo", to)}</label>
+      <label class="field">از تاریخ (اختیاری)${mapDateInput("mapFrom", from)}</label>
+      <label class="field">تا تاریخ (اختیاری)${mapDateInput("mapTo", to)}</label>
       <label class="field">نوع سفارش<select id="mapTypeId">${optionsFrom(types, "id", "title", f.typeId || "", "همه انواع")}</select></label>
       <button type="button" class="btn primary" id="mapApplyBtn">نمایش روی نقشه</button>
       <button type="button" class="btn ghost" id="mapTodayBtn">امروز</button>
@@ -418,13 +419,14 @@ function ordersMapHtml(summary) {
   return toolbar;
 }
 
-function mountOrdersMap() {
+async function mountOrdersMap() {
   const box = $("#ordersMap");
   if (!box) return;
   if (typeof L === "undefined") {
     box.innerHTML = `<div class="muted" style="padding:20px">کتابخانهٔ نقشه بارگذاری نشد؛ اتصال اینترنت را بررسی کنید.</div>`;
     return;
   }
+  await loadMapTiles();
   const map = createLeafletMap(box, [32.6539, 51.6660], 6);
   if (!map) return;
   map.invalidateSize();

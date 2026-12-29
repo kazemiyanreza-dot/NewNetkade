@@ -4,6 +4,7 @@
 function canManageThisProject(p) { return can("projects.manage") || (p && Number(p.manager_id) === Number(state.user.id)); }
 
 PAGES.projects = async () => {
+  await loadMapTiles();
   if (state.projectView) return renderProjectDetail(state.projectView);
   const f = state.projectFilters;
   const qs = new URLSearchParams({ archived: f.archived === "archived" ? "1" : "active" });
@@ -73,7 +74,26 @@ const CENTRAL_OFFICES = [
   "ایرانپور", "روح الامین", "مدرس", "مرکز جی", "جی", "خرازی", "سیدالشهدا"
 ];
 const ISFAHAN_CENTER = [32.6539, 51.6660];
-const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+/* Tile source. Defaults to OpenStreetMap, then is replaced once by the server config so
+   map.ir tiles are served through our own proxy and the map.ir API key stays on the server. */
+const MAP_TILES = { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", attribution: "© OpenStreetMap", maxZoom: 19, maxNativeZoom: null };
+let mapTilesPromise = null;
+function loadMapTiles() {
+  if (!mapTilesPromise) {
+    mapTilesPromise = (async () => {
+      try {
+        const r = await GET("/api/map/config");
+        if (r && r.provider === "mapir" && r.tiles) {
+          MAP_TILES.url = r.tiles;
+          MAP_TILES.attribution = r.attribution || "© نقشهٔ مپ (map.ir)";
+          MAP_TILES.maxZoom = Number(r.maxZoom) || 19;
+          MAP_TILES.maxNativeZoom = Number(r.maxNativeZoom) || 18;
+        }
+      } catch (_) { /* keep the OpenStreetMap fallback */ }
+    })();
+  }
+  return mapTilesPromise;
+}
 let activeMaps = [];
 function cleanupMaps() {
   activeMaps.forEach((m) => { try { m.remove(); } catch (_) { /* ignore */ } });
@@ -87,7 +107,9 @@ function createLeafletMap(el, center, zoom) {
   if (!el || typeof L === "undefined") return null;
   cleanupMaps();
   const map = L.map(el, { center, zoom, zoomControl: true, attributionControl: true });
-  L.tileLayer(OSM_TILES, { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+  const tileOpts = { maxZoom: MAP_TILES.maxZoom || 19, attribution: MAP_TILES.attribution || "© OpenStreetMap" };
+  if (MAP_TILES.maxNativeZoom) tileOpts.maxNativeZoom = MAP_TILES.maxNativeZoom;
+  L.tileLayer(MAP_TILES.url, tileOpts).addTo(map);
   activeMaps.push(map);
   return map;
 }
@@ -220,6 +242,7 @@ async function openProjectForm(detail) {
 /* ------------------------------ All projects map ------------------------------ */
 ACTIONS["projects-map"] = () => openProjectsMapModal();
 async function openProjectsMapModal() {
+  await loadMapTiles();
   let projects = [];
   try { projects = await GET("/api/projects?archived=all"); } catch (e) { return toast(e.message, "error"); }
   const located = projects.filter((p) => p.latitude !== null && p.latitude !== undefined && p.longitude !== null && p.longitude !== undefined);
@@ -263,6 +286,7 @@ async function openProjectsMapModal() {
 
 /* --------------------------- Single project location --------------------------- */
 ACTIONS["project-location"] = async (el) => {
+  await loadMapTiles();
   const d = state.projectDetail;
   const id = Number(el.dataset.id);
   let project = d && Number(d.project.id) === id ? d.project : null;
