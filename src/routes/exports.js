@@ -46,7 +46,7 @@ function requireOne(user, perms) {
 
 /* ------------------------------ shared datasets ------------------------------ */
 async function customersSheet(pool, user, q) {
-  const where = ["c.is_active = 1"];
+  const where = ["c.is_active = 1", "c.source <> 'site'"];
   const params = [];
   const search = clean(q.q, 100);
   if (search) {

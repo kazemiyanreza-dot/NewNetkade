@@ -193,7 +193,7 @@ const state = {
   projTab: "overview",
   taskFilters: { scope: "inbox", status: "" },
   ordersTab: "queue",
-  orderFilters: { q: "", typeId: "", status: "", unmapped: false, month: "" },
+  orderFilters: { q: "", typeId: "", status: "", unmapped: false, month: "", mapFrom: "", mapTo: "", finFrom: "", finTo: "", custQ: "" },
   financeTab: "proformas",
   paymentFilters: { direction: "", categoryId: "", accountId: "", from: "", to: "" },
   personsRoleFilter: "",
@@ -463,7 +463,7 @@ function bindShell() {
     try { await POST("/api/auth/logout"); } catch (_) { /* ignore */ }
     state.user = null; state.projectView = null; state.projectDetail = null; clearLookups();
     state.page = "dashboard"; state.financeTab = "proformas"; state.taskFilters = { scope: "inbox", status: "" };
-    state.ordersTab = "queue"; state.orderFilters = { q: "", typeId: "", status: "", unmapped: false, month: "" };
+    state.ordersTab = "queue"; state.orderFilters = { q: "", typeId: "", status: "", unmapped: false, month: "", mapFrom: "", mapTo: "", finFrom: "", finTo: "", custQ: "" };
     showLogin();
   });
   $("#menuBtn").addEventListener("click", () => $("#sidebar").classList.toggle("open"));

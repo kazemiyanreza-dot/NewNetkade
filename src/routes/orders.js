@@ -7,7 +7,8 @@ const {
 const { authRequired, requirePerm, requireAnyPerm, can, canAny } = require("../access");
 const { isoToJalali, jalaliToIso, jalaliMonthLength, lastJalaliMonths, jalaliMonthLabel } = require("../jalali");
 const {
-  getOrdersSettings, setSetting, getSetting, queueOrderSms, kickNotifications, slaDueFrom, FIELD_MAP_KEYS, TEMPLATE_KEYS
+  getOrdersSettings, setSetting, getSetting, queueOrderSms, kickNotifications, slaDueFrom,
+  FIELD_MAP_KEYS, TEMPLATE_KEYS, SMS_EVENT_KEYS, resyncFormOrders
 } = require("../orders/service");
 const { pullFromWordpress, pingWordpress, bridgeConfig } = require("../bridge/wp");
 const { isSmsConfigured, DEFAULT_LINE } = require("../sms");
@@ -35,7 +36,7 @@ function typeScope(user, alias = "o") {
 async function getTypeRow(db, typeId) {
   if (!typeId) return null;
   const [rows] = await db.execute(
-    "SELECT id, title, slug, commission_percent, sla_hours, notify_paid, is_active FROM order_types WHERE id = ? LIMIT 1",
+    "SELECT id, title, slug, icon, commission_percent, sla_hours, notify_paid, is_active FROM order_types WHERE id = ? LIMIT 1",
     [typeId]
   );
   return rows[0] || null;
@@ -55,21 +56,24 @@ async function visibleTypeIds(db, user) {
 
 async function loadOrder(db, id) {
   const [rows] = await db.execute(
-    `SELECT o.*, ot.title AS order_type_title, ot.slug AS order_type_slug, ot.commission_percent AS type_commission_percent,
+    `SELECT o.*, ot.title AS order_type_title, ot.slug AS order_type_slug, ot.icon AS order_type_icon,
+       ot.commission_percent AS type_commission_percent,
        ot.sla_hours AS type_sla_hours, ot.notify_paid AS type_notify_paid,
+       fo.field_labels AS form_field_labels,
        cu.full_name AS customer_record_name, cl.full_name AS claimed_by_name, co.full_name AS completed_by_name,
        pb.full_name AS problem_by_name, rr.full_name AS refund_requested_by_name, rd.full_name AS refund_decided_by_name,
        pay.description AS refund_payment_desc,
        (o.sla_due_at IS NOT NULL AND o.sla_due_at < NOW() AND o.status IN ('new','claimed','in_progress')) AS sla_overdue
      FROM service_orders o
      LEFT JOIN order_types ot ON ot.id = o.order_type_id
+     LEFT JOIN order_forms fo ON fo.form_id = o.external_form_id
      LEFT JOIN customers cu ON cu.id = o.customer_id
      LEFT JOIN users cl ON cl.id = o.claimed_by
      LEFT JOIN users co ON co.id = o.completed_by
      LEFT JOIN users pb ON pb.id = o.problem_by
      LEFT JOIN users rr ON rr.id = o.refund_requested_by
      LEFT JOIN users rd ON rd.id = o.refund_decided_by
-     LEFT JOIN payments pay ON pay.id = o.refund_payment_id
+     LEFT JOIN order_finance pay ON pay.id = o.refund_finance_id
      WHERE o.id = ? LIMIT 1`,
     [id]
   );
@@ -194,11 +198,11 @@ router.get("/api/orders", authRequired, requireAnyPerm(ORDER_PERMS), asyncRoute(
   const [rows] = await pool.query(
     `SELECT o.id, o.order_type_id, o.source, o.source_site, o.external_form_id, o.external_entry_id, o.form_title,
        o.external_status, o.payment_status, o.payment_method, o.transaction_id, o.amount, o.currency,
-       o.customer_id, o.customer_name, o.customer_phone, o.status, o.claimed_by, o.claimed_at, o.completed_by,
+       o.customer_id, o.customer_name, o.customer_label, o.customer_phone, o.province, o.status, o.claimed_by, o.claimed_at, o.completed_by,
        o.completed_at, o.tracking_number, o.problem_reason, o.problem_at, o.refund_amount, o.refund_requested_at,
        o.refunded_at, o.commission_percent, o.commission_amount, o.followup_status, o.followup_count,
        o.last_followup_at, o.auto_sms_at, o.sla_due_at, o.source_created_at, o.created_at, o.updated_at,
-       ot.title AS order_type_title, cl.full_name AS claimed_by_name, co.full_name AS completed_by_name,
+       ot.title AS order_type_title, ot.icon AS order_type_icon, cl.full_name AS claimed_by_name, co.full_name AS completed_by_name,
        cu.full_name AS customer_record_name,
        (o.sla_due_at IS NOT NULL AND o.sla_due_at < NOW() AND o.status IN ('new','claimed','in_progress')) AS sla_overdue
      FROM service_orders o
@@ -220,6 +224,179 @@ router.get("/api/orders", authRequired, requireAnyPerm(ORDER_PERMS), asyncRoute(
     }
     return out;
   }));
+}));
+
+/* ------------------------------ requests map ------------------------------ */
+
+router.get("/api/orders/map", authRequired, requireAnyPerm(ORDER_PERMS), asyncRoute(async (req, res) => {
+  const pool = getPool();
+  const admin = isOrderAdmin(req.user);
+  const where = ["o.latitude IS NOT NULL", "o.longitude IS NOT NULL"];
+  const params = [];
+  if (!admin) {
+    const s = typeScope(req.user, "o");
+    if (s.sql) { where.push(`1=1${s.sql}`); params.push(...s.params); }
+  }
+  const from = clean(req.query.from, 20);
+  const to = clean(req.query.to, 20);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push("COALESCE(o.source_created_at, o.created_at) >= ?"); params.push(`${from} 00:00:00`); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) { where.push("COALESCE(o.source_created_at, o.created_at) < DATE_ADD(?, INTERVAL 1 DAY)"); params.push(to); }
+  const typeId = optionalInt(req.query.typeId, "نوع سفارش");
+  if (typeId) { where.push("o.order_type_id = ?"); params.push(typeId); }
+  const [rows] = await pool.query(
+    `SELECT o.id, o.order_type_id, o.status, o.payment_status, o.customer_name, o.customer_label, o.customer_phone,
+       o.province, o.customer_address, o.latitude, o.longitude, o.amount, o.form_title, o.external_form_id,
+       o.source_created_at, o.created_at, ot.title AS order_type_title, ot.icon AS order_type_icon
+     FROM service_orders o
+     LEFT JOIN order_types ot ON ot.id = o.order_type_id
+     WHERE ${where.join(" AND ")}
+     ORDER BY o.id DESC
+     LIMIT 3000`,
+    params
+  );
+  const icons = {};
+  for (const r of rows) {
+    const key = r.order_type_id ? String(r.order_type_id) : "0";
+    if (!icons[key]) icons[key] = { title: r.order_type_title || "بدون نوع", icon: r.order_type_icon || "📍" };
+  }
+  res.json({ orders: rows, count: rows.length, types: Object.entries(icons).map(([id, v]) => ({ id: Number(id), ...v })) });
+}));
+
+/* ------------------------------ site customers & site finance (isolated from the fiber books) ------------------------------ */
+
+// Customers auto-created from paid website orders (customers.source = 'site').
+router.get("/api/orders/site-customers", authRequired, requireAnyPerm(["orders.finance", "orders.admin"]), asyncRoute(async (req, res) => {
+  const pool = getPool();
+  const q = clean(req.query.q, 100);
+  const where = ["c.source = 'site'"];
+  const params = [];
+  if (q) {
+    where.push("(c.full_name LIKE ? OR c.phone LIKE ? OR c.national_id LIKE ?)");
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  const [rows] = await pool.query(
+    `SELECT c.id, c.full_name, c.phone, c.national_id, c.address, c.created_at,
+       COUNT(so.id) AS orders_count,
+       COALESCE(SUM(CASE WHEN so.payment_status IN ('paid','refunded') THEN 1 ELSE 0 END), 0) AS paid_count,
+       COALESCE(SUM(CASE WHEN so.payment_status IN ('paid','refunded') THEN so.amount ELSE 0 END), 0) AS paid_total,
+       COALESCE(SUM(CASE WHEN so.payment_status = 'refunded' THEN so.refund_amount ELSE 0 END), 0) AS refund_total,
+       MIN(COALESCE(so.source_created_at, so.created_at)) AS first_order_at,
+       MAX(COALESCE(so.source_created_at, so.created_at)) AS last_order_at
+     FROM customers c
+     LEFT JOIN service_orders so ON so.customer_id = c.id
+     WHERE ${where.join(" AND ")}
+     GROUP BY c.id, c.full_name, c.phone, c.national_id, c.address, c.created_at
+     ORDER BY c.id DESC
+     LIMIT 1000`,
+    params
+  );
+  const totals = {
+    customers: rows.length,
+    paidTotal: rows.reduce((s, r) => s + Number(r.paid_total || 0), 0),
+    refundTotal: rows.reduce((s, r) => s + Number(r.refund_total || 0), 0)
+  };
+  res.json({ customers: rows, totals });
+}));
+
+// Money movements of the site module only: gateway receipts (from orders) + order_finance entries.
+router.get("/api/orders/site-finance", authRequired, requireAnyPerm(["orders.finance", "orders.admin"]), asyncRoute(async (req, res) => {
+  const pool = getPool();
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || "")) ? String(req.query.from) : "";
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || "")) ? String(req.query.to) : "";
+
+  const ow = ["o.payment_status IN ('paid','refunded')"];
+  const op = [];
+  if (from) { ow.push("DATE(COALESCE(o.source_created_at, o.created_at)) >= ?"); op.push(from); }
+  if (to) { ow.push("DATE(COALESCE(o.source_created_at, o.created_at)) <= ?"); op.push(to); }
+  const [orders] = await pool.query(
+    `SELECT o.id, o.amount, o.customer_id, o.customer_label, o.customer_name, o.customer_phone, o.transaction_id, o.payment_method,
+       o.source_created_at, o.created_at, ot.title AS order_type_title, ot.icon AS order_type_icon
+     FROM service_orders o
+     LEFT JOIN order_types ot ON ot.id = o.order_type_id
+     WHERE ${ow.join(" AND ")}
+     ORDER BY COALESCE(o.source_created_at, o.created_at) DESC
+     LIMIT 2000`,
+    op
+  );
+
+  const fw = [];
+  const fp = [];
+  if (from) { fw.push("f.occurred_on >= ?"); fp.push(from); }
+  if (to) { fw.push("f.occurred_on <= ?"); fp.push(to); }
+  const [finance] = await pool.query(
+    `SELECT f.id, f.order_id, f.customer_id, f.direction, f.amount, f.method, f.category, f.description, f.occurred_on, f.created_at,
+       so.customer_name, so.customer_label, u.full_name AS created_by_name
+     FROM order_finance f
+     LEFT JOIN service_orders so ON so.id = f.order_id
+     LEFT JOIN users u ON u.id = f.created_by
+     ${fw.length ? "WHERE " + fw.join(" AND ") : ""}
+     ORDER BY f.occurred_on DESC, f.id DESC
+     LIMIT 2000`,
+    fp
+  );
+
+  const cw = ["o.status IN ('done','refunded')"];
+  const cp = [];
+  if (from) { cw.push("DATE(COALESCE(o.completed_at, o.created_at)) >= ?"); cp.push(from); }
+  if (to) { cw.push("DATE(COALESCE(o.completed_at, o.created_at)) <= ?"); cp.push(to); }
+  const [[comm]] = await pool.query(
+    `SELECT COALESCE(SUM(o.commission_amount), 0) AS total, COUNT(*) AS cnt
+     FROM service_orders o WHERE ${cw.join(" AND ")}`,
+    cp
+  );
+
+  const ordersIn = orders.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const manualIn = finance.filter((f) => f.direction === "in").reduce((s, f) => s + Number(f.amount || 0), 0);
+  const refundOut = finance.filter((f) => f.direction === "out" && f.category === "استرداد وجه سفارش").reduce((s, f) => s + Number(f.amount || 0), 0);
+  const otherOut = finance.filter((f) => f.direction === "out" && f.category !== "استرداد وجه سفارش").reduce((s, f) => s + Number(f.amount || 0), 0);
+
+  res.json({
+    from, to,
+    totals: {
+      ordersIn, manualIn, refundOut, otherOut,
+      totalIn: ordersIn + manualIn,
+      totalOut: refundOut + otherOut,
+      net: ordersIn + manualIn - refundOut - otherOut,
+      paidCount: orders.length,
+      commissionTotal: Number(comm.total || 0),
+      commissionCount: Number(comm.cnt || 0)
+    },
+    orders,
+    finance
+  });
+}));
+
+// Record a manual site money movement (expense, adjustment, commission payout…) in the isolated ledger.
+router.post("/api/orders/site-finance/manual", authRequired, requireAnyPerm(["orders.finance", "orders.admin"]), asyncRoute(async (req, res) => {
+  const direction = req.body.direction === "in" ? "in" : req.body.direction === "out" ? "out" : null;
+  if (!direction) throw badRequest("نوع تراکنش مالی معتبر نیست.");
+  const amount = money(req.body.amount, { label: "مبلغ" });
+  if (amount <= 0) throw badRequest("مبلغ باید بزرگ‌تر از صفر باشد.");
+  const method = PAYMENT_METHODS.includes(req.body.method) ? req.body.method : "cash";
+  const category = clean(req.body.category, 120) || (direction === "in" ? "دریافت متفرقه سفارش سایت" : "هزینه متفرقه سفارش سایت");
+  const description = clean(req.body.description, 500);
+  const occurredOn = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date || "")) ? String(req.body.date) : tehranToday();
+  const orderId = optionalInt(req.body.orderId, "سفارش");
+  const customerId = optionalInt(req.body.customerId, "مشتری");
+  let financeId = null;
+  await withTransaction(async (conn) => {
+    if (orderId) {
+      const [o] = await conn.execute("SELECT id FROM service_orders WHERE id = ? LIMIT 1", [orderId]);
+      if (!o.length) throw badRequest("سفارش انتخاب‌شده پیدا نشد.");
+    }
+    if (customerId) {
+      const [c] = await conn.execute("SELECT id FROM customers WHERE id = ? LIMIT 1", [customerId]);
+      if (!c.length) throw badRequest("مشتری انتخاب‌شده پیدا نشد.");
+    }
+    const [ins] = await conn.execute(
+      `INSERT INTO order_finance (order_id, customer_id, direction, amount, method, category, description, occurred_on, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [orderId, customerId, direction, amount, method, category, description || null, occurredOn, req.user.id]
+    );
+    financeId = ins.insertId;
+    await audit(conn, req.user.id, "order_finance_manual", "order_finance", ins.insertId, { direction, amount, method, category });
+  });
+  res.json({ ok: true, financeId });
 }));
 
 /* ------------------------------ order detail ------------------------------ */
@@ -258,17 +435,24 @@ router.get("/api/orders/:id(\\d+)", authRequired, requireAnyPerm(ORDER_PERMS), a
 
   const fieldsObj = parseJson(order.fields_json, {}) || {};
   const meta = parseJson(order.field_meta_json, []) || [];
+  const labelOverrides = parseJson(order.form_field_labels, {}) || {};
+  const niceLabel = (key, fallback) => {
+    const ov = labelOverrides[key] || labelOverrides[String(key)];
+    if (ov) return ov;
+    if (fallback && String(fallback) !== String(key)) return fallback;
+    return /^\d+(\.\d+)?$/.test(String(key)) ? `فیلد ${key}` : String(key);
+  };
   const fieldValues = [];
   const seen = new Set();
   for (const m of Array.isArray(meta) ? meta : []) {
     const key = String(m.id);
     if (fieldsObj[key] !== undefined && fieldsObj[key] !== "") {
-      fieldValues.push({ id: key, label: m.label || key, value: fieldsObj[key] });
+      fieldValues.push({ id: key, label: niceLabel(key, m.label), value: fieldsObj[key] });
       seen.add(key);
     }
   }
   for (const [k, v] of Object.entries(fieldsObj)) {
-    if (!seen.has(k) && v !== "" && v !== null) fieldValues.push({ id: k, label: k, value: v });
+    if (!seen.has(k) && v !== "" && v !== null) fieldValues.push({ id: k, label: niceLabel(k, ""), value: v });
   }
 
   const canProcess = admin || (manage && Number(order.claimed_by) === Number(req.user.id));
@@ -302,7 +486,6 @@ router.get("/api/orders/:id(\\d+)", authRequired, requireAnyPerm(ORDER_PERMS), a
   }
   let orderTypes = [];
   let assignableUsers = [];
-  let accounts = [];
   if (admin || actions.canAssignType) {
     const [rows] = await pool.query("SELECT id, title, is_active FROM order_types ORDER BY sort_order, id");
     orderTypes = rows;
@@ -316,10 +499,6 @@ router.get("/api/orders/:id(\\d+)", authRequired, requireAnyPerm(ORDER_PERMS), a
     );
     assignableUsers = rows;
   }
-  if (finance) {
-    const [rows] = await pool.query("SELECT id, title, account_type FROM accounts WHERE is_active = 1 ORDER BY id");
-    accounts = rows;
-  }
   const settings = await getOrdersSettings(pool);
   res.json({
     order: { ...order, sla_overdue: Boolean(Number(order.sla_overdue)) },
@@ -332,7 +511,6 @@ router.get("/api/orders/:id(\\d+)", authRequired, requireAnyPerm(ORDER_PERMS), a
     suggestedCommissionPercent,
     orderTypes,
     assignableUsers,
-    accounts,
     settings: { unpaidAutoSmsEnabled: settings.unpaidAutoSmsEnabled, unpaidAutoSmsDelayMinutes: settings.unpaidAutoSmsDelayMinutes }
   });
 }));
@@ -482,7 +660,6 @@ router.post("/api/orders/:id/refund-decision", authRequired, requireAnyPerm(["or
   if (!decision) throw badRequest("تصمیم استرداد معتبر نیست.");
   const note = clean(req.body.note, 1000);
   const method = PAYMENT_METHODS.includes(req.body.method) ? req.body.method : "cash";
-  const accountId = optionalInt(req.body.accountId, "حساب");
   let notificationId = null;
   const outcome = await withTransaction(async (conn) => {
     const order = await lockOrder(conn, id);
@@ -503,36 +680,31 @@ router.post("/api/orders/:id/refund-decision", authRequired, requireAnyPerm(["or
     }
     const amount = Number(order.refund_amount || 0);
     if (!Number.isFinite(amount) || amount <= 0) throw badRequest("مبلغ استرداد برای این سفارش ثبت نشده است.");
-    if (accountId) {
-      const [acc] = await conn.execute("SELECT id FROM accounts WHERE id = ? LIMIT 1", [accountId]);
-      if (!acc.length) throw badRequest("حساب انتخاب‌شده پیدا نشد.");
-    }
-    const [cats] = await conn.query("SELECT id FROM payment_categories WHERE title = 'استرداد وجه سفارش' LIMIT 1");
-    const categoryId = cats.length ? cats[0].id : null;
     const typeRow = order.order_type_id ? await getTypeRow(conn, order.order_type_id) : null;
     const typeTitle = typeRow ? typeRow.title : "";
     const description = clean(`استرداد وجه سفارش #${id}${typeTitle ? ` - ${typeTitle}` : ""}${order.customer_name ? ` - ${order.customer_name}` : ""}`, 500);
-    const [pay] = await conn.execute(
-      `INSERT INTO payments (direction, customer_id, amount, method, payment_date, description, created_by, category_id, account_id)
-       VALUES ('out', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [order.customer_id || null, amount, method, tehranToday(), description, req.user.id, categoryId, accountId]
+    // Site finance is a separate ledger (order_finance) so refunds never touch the fiber accounting ledger.
+    const [fin] = await conn.execute(
+      `INSERT INTO order_finance (order_id, customer_id, direction, amount, method, category, description, occurred_on, created_by)
+       VALUES (?, ?, 'out', ?, ?, 'استرداد وجه سفارش', ?, ?, ?)`,
+      [id, order.customer_id || null, amount, method, description, tehranToday(), req.user.id]
     );
     await conn.execute(
       `UPDATE service_orders SET status = 'refunded', payment_status = 'refunded', refunded_at = NOW(), refund_decided_by = ?, refund_decided_at = NOW(),
-         refund_decision_note = ?, refund_payment_id = ?, commission_percent = 0, commission_amount = 0 WHERE id = ?`,
-      [req.user.id, note || null, pay.insertId, id]
+         refund_decision_note = ?, refund_finance_id = ?, commission_percent = 0, commission_amount = 0 WHERE id = ?`,
+      [req.user.id, note || null, fin.insertId, id]
     );
     await addOrderHistory(conn, id, req.user.id, "refunded", {
       fromStatus: "refund_requested", toStatus: "refunded", comment: note || "استرداد وجه تأیید و ثبت شد",
-      meta: { amount, method, payment_id: pay.insertId, account_id: accountId || null }
+      meta: { amount, method, finance_id: fin.insertId }
     });
     const settings = await getOrdersSettings(conn);
     notificationId = await queueOrderSms(conn, {
       order: { id, customer_name: order.customer_name, customer_phone: order.customer_phone, amount, tracking_number: null },
       typeRow: typeRow || { title: "سفارش" }, event: "refund", settings, createdBy: req.user.id
     });
-    await audit(conn, req.user.id, "order_refunded", "service_order", id, { amount, method, payment_id: pay.insertId });
-    return { decision: "approve", paymentId: pay.insertId, notificationId };
+    await audit(conn, req.user.id, "order_refunded", "service_order", id, { amount, method, finance_id: fin.insertId });
+    return { decision: "approve", financeId: fin.insertId, notificationId };
   });
   if (notificationId) kickNotifications();
   res.json({ ok: true, ...outcome });
@@ -764,7 +936,8 @@ router.get("/api/orders/admin/settings", authRequired, requirePerm("orders.admin
   const formsOut = formRows.map((f) => ({
     ...f,
     field_map: parseJson(f.field_map, {}) || {},
-    field_meta: parseJson(f.field_meta, []) || []
+    field_meta: parseJson(f.field_meta, []) || [],
+    field_labels: parseJson(f.field_labels, {}) || {}
   }));
   const bridge = bridgeConfig();
   let cursor = 0;
@@ -809,6 +982,7 @@ function parseTypePayload(body) {
   const slaHours = slaRaw === 0 ? null : slaRaw;
   const notifyPaid = boolInt(body.notifyPaid, 0);
   const isActive = body.isActive === undefined ? 1 : boolInt(body.isActive, 0);
+  const icon = clean(body.icon, 20) || null;
   const sortOrder = Number.isFinite(Number(body.sortOrder)) ? Math.trunc(Number(body.sortOrder)) : 0;
   const usersIn = Array.isArray(body.users) ? body.users : [];
   const users = [];
@@ -826,7 +1000,7 @@ function parseTypePayload(body) {
     seen.add(uid);
     users.push({ userId: uid, commissionPercent: pct });
   }
-  return { title, description, commissionPercent, slaHours, notifyPaid, isActive, sortOrder, users };
+  return { title, description, commissionPercent, slaHours, notifyPaid, isActive, icon, sortOrder, users };
 }
 
 async function saveTypeUsers(conn, typeId, users, actorId) {
@@ -848,9 +1022,9 @@ router.post("/api/orders/admin/order-types", authRequired, requirePerm("orders.a
   const data = parseTypePayload(req.body || {});
   const id = await withTransaction(async (conn) => {
     const [ins] = await conn.execute(
-      `INSERT INTO order_types (title, description, commission_percent, sla_hours, notify_paid, is_active, sort_order, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [data.title, data.description || null, data.commissionPercent, data.slaHours, data.notifyPaid, data.isActive, data.sortOrder, req.user.id]
+      `INSERT INTO order_types (title, description, commission_percent, sla_hours, notify_paid, is_active, icon, sort_order, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [data.title, data.description || null, data.commissionPercent, data.slaHours, data.notifyPaid, data.isActive, data.icon, data.sortOrder, req.user.id]
     );
     await saveTypeUsers(conn, ins.insertId, data.users, req.user.id);
     await audit(conn, req.user.id, "order_type_created", "order_type", ins.insertId, { title: data.title, commissionPercent: data.commissionPercent });
@@ -866,13 +1040,48 @@ router.put("/api/orders/admin/order-types/:id", authRequired, requirePerm("order
     const [rows] = await conn.execute("SELECT id FROM order_types WHERE id = ? LIMIT 1", [id]);
     if (!rows.length) throw notFound("نوع سفارش پیدا نشد.");
     await conn.execute(
-      `UPDATE order_types SET title = ?, description = ?, commission_percent = ?, sla_hours = ?, notify_paid = ?, is_active = ?, sort_order = ? WHERE id = ?`,
-      [data.title, data.description || null, data.commissionPercent, data.slaHours, data.notifyPaid, data.isActive, data.sortOrder, id]
+      `UPDATE order_types SET title = ?, description = ?, commission_percent = ?, sla_hours = ?, notify_paid = ?, is_active = ?, icon = ?, sort_order = ? WHERE id = ?`,
+      [data.title, data.description || null, data.commissionPercent, data.slaHours, data.notifyPaid, data.isActive, data.icon, data.sortOrder, id]
     );
     await saveTypeUsers(conn, id, data.users, req.user.id);
     await audit(conn, req.user.id, "order_type_updated", "order_type", id, { title: data.title, commissionPercent: data.commissionPercent, users: data.users.length });
   });
   res.json({ ok: true });
+}));
+
+// Attach a set of WordPress forms to this order type (one form maps to exactly one type).
+router.post("/api/orders/admin/order-types/:id/forms", authRequired, requirePerm("orders.admin"), asyncRoute(async (req, res) => {
+  const id = positiveInt(req.params.id, "شناسه نوع سفارش");
+  const raw = Array.isArray(req.body.formIds) ? req.body.formIds : [];
+  const formIds = [];
+  const seen = new Set();
+  for (const v of raw.slice(0, 500)) {
+    const n = Number(v);
+    if (Number.isInteger(n) && n > 0 && !seen.has(n)) { seen.add(n); formIds.push(n); }
+  }
+  let attached = 0;
+  let detached = 0;
+  let assignedOrders = 0;
+  await withTransaction(async (conn) => {
+    const [t] = await conn.execute("SELECT id FROM order_types WHERE id = ? LIMIT 1", [id]);
+    if (!t.length) throw notFound("نوع سفارش پیدا نشد.");
+    const [current] = await conn.execute("SELECT form_id FROM order_forms WHERE order_type_id = ?", [id]);
+    for (const r of current) {
+      if (!seen.has(Number(r.form_id))) {
+        await conn.execute("UPDATE order_forms SET order_type_id = NULL WHERE form_id = ?", [r.form_id]);
+        detached += 1;
+      }
+    }
+    for (const fid of formIds) {
+      const [f] = await conn.execute("SELECT form_id, order_type_id FROM order_forms WHERE form_id = ? LIMIT 1 FOR UPDATE", [fid]);
+      if (!f.length) throw badRequest(`فرم #${fid} ثبت نشده است.`);
+      if (Number(f.order_type_id) !== id) await conn.execute("UPDATE order_forms SET order_type_id = ? WHERE form_id = ?", [id, fid]);
+      attached += 1;
+      assignedOrders += await assignUnmappedOrders(conn, fid, id, req.user.id);
+    }
+    await audit(conn, req.user.id, "order_type_forms_updated", "order_type", id, { formIds, detached, assignedOrders });
+  });
+  res.json({ ok: true, attached, detached, assignedOrders });
 }));
 
 async function assignUnmappedOrders(conn, formId, orderTypeId, actorId) {
@@ -937,21 +1146,38 @@ router.put("/api/orders/admin/forms/:formId", authRequired, requirePerm("orders.
       updates.push("is_active = ?");
       params.push(boolInt(body.isActive, 0));
     }
+    let newFieldMap = null;
     if (body.fieldMap && typeof body.fieldMap === "object") {
       const map = {};
       for (const key of FIELD_MAP_KEYS) {
         const v = clean(body.fieldMap[key], 40);
         if (v) map[key] = v;
       }
+      newFieldMap = map;
       updates.push("field_map = ?", "auto_detected = 0");
       params.push(JSON.stringify(map));
+    }
+    if (body.fieldLabels && typeof body.fieldLabels === "object") {
+      const labels = {};
+      let count = 0;
+      for (const [k, v] of Object.entries(body.fieldLabels)) {
+        if (count >= 300) break;
+        if (!/^[A-Za-z0-9_.-]{1,40}$/.test(k)) continue;
+        const label = clean(v, 190);
+        if (label) labels[k] = label;
+        count += 1;
+      }
+      updates.push("field_labels = ?");
+      params.push(JSON.stringify(labels));
     }
     if (!updates.length) throw badRequest("داده‌ای برای ذخیره ارسال نشده است.");
     params.push(formId);
     await conn.execute(`UPDATE order_forms SET ${updates.join(", ")} WHERE form_id = ?`, params);
     let assigned = 0;
+    let resynced = 0;
     if (orderTypeId) assigned = await assignUnmappedOrders(conn, formId, orderTypeId, req.user.id);
-    await audit(conn, req.user.id, "order_form_updated", "order_form", formId, { orderTypeId: orderTypeId || null, assigned });
+    if (newFieldMap) resynced = await resyncFormOrders(conn, formId, newFieldMap);
+    await audit(conn, req.user.id, "order_form_updated", "order_form", formId, { orderTypeId: orderTypeId || null, assigned, resynced });
   });
   res.json({ ok: true });
 }));
@@ -963,12 +1189,18 @@ router.put("/api/orders/admin/settings", authRequired, requirePerm("orders.admin
   const next = {
     unpaidAutoSmsEnabled: body.unpaidAutoSmsEnabled === undefined ? current.unpaidAutoSmsEnabled : Boolean(body.unpaidAutoSmsEnabled),
     unpaidAutoSmsDelayMinutes: current.unpaidAutoSmsDelayMinutes,
+    smsEvents: { ...current.smsEvents },
     templates: { ...current.templates }
   };
   if (body.unpaidAutoSmsDelayMinutes !== undefined) {
     const d = Number(body.unpaidAutoSmsDelayMinutes);
     if (!Number.isInteger(d) || d < 1 || d > 1440) throw badRequest("تأخیر ارسال پیامک یادآوری باید بین ۱ تا ۱۴۴۰ دقیقه باشد.");
     next.unpaidAutoSmsDelayMinutes = d;
+  }
+  if (body.smsEvents && typeof body.smsEvents === "object") {
+    for (const key of SMS_EVENT_KEYS) {
+      if (body.smsEvents[key] !== undefined) next.smsEvents[key] = Boolean(body.smsEvents[key]);
+    }
   }
   if (body.templates && typeof body.templates === "object") {
     for (const key of TEMPLATE_KEYS) {

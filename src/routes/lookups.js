@@ -14,13 +14,13 @@ router.get("/api/lookups/customers", authRequired, asyncRoute(async (req, res) =
   let rows;
   if (global) {
     [rows] = await pool.query(
-      "SELECT id, full_name, customer_type, company_name, representative_name, phone FROM customers WHERE is_active = 1 ORDER BY full_name"
+      "SELECT id, full_name, customer_type, company_name, representative_name, phone FROM customers WHERE is_active = 1 AND source <> 'site' ORDER BY full_name"
     );
   } else {
     const scope = customerScope(req.user, "c");
     [rows] = await pool.query(
       `SELECT c.id, c.full_name, c.customer_type, c.company_name, c.representative_name, c.phone
-       FROM customers c WHERE c.is_active = 1${scope.sql} ORDER BY c.full_name`,
+       FROM customers c WHERE c.is_active = 1 AND c.source <> 'site'${scope.sql} ORDER BY c.full_name`,
       scope.params
     );
   }

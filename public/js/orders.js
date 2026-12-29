@@ -46,7 +46,10 @@ const ORDER_TABS_META = [
   ["mine", "سفارش‌های من"],
   ["unpaid", "پیگیری پرداخت‌نشده"],
   ["problems", "مشکل‌دارها"],
+  ["map", "نقشه درخواست‌ها"],
   ["finance", "استرداد وجه"],
+  ["sitefinance", "مالی سایت"],
+  ["customers", "مشتریان سایت"],
   ["dashboard", "داشبورد عملکرد"],
   ["all", "همه سفارش‌ها"],
   ["settings", "تنظیمات و اتصال سایت"]
@@ -56,10 +59,24 @@ const ORDER_PAYMENT_METHODS = [
 ];
 const ORDER_FIELD_MAP_FIELDS = [
   ["name", "نام و نام خانوادگی"], ["phone", "شماره موبایل"], ["national_id", "کد ملی"],
-  ["address", "آدرس"], ["latitude", "عرض جغرافیایی (Lat)"], ["longitude", "طول جغرافیایی (Lng)"], ["email", "ایمیل"]
+  ["address", "آدرس"], ["province", "استان"], ["customer_label", "فیلد نام نمایشی مشتری (ستون «مشتری»)"],
+  ["latitude", "عرض جغرافیایی (Lat)"], ["longitude", "طول جغرافیایی (Lng)"], ["email", "ایمیل"]
+];
+const ORDER_ICON_OPTIONS = [
+  ["☎️", "تلفن ثابت"], ["📱", "موبایل"], ["📶", "اینترنت ADSL/VDSL"], ["🛰️", "فیبر نوری"],
+  ["🌐", "اینترنت / دیتا"], ["⭐", "خط رند / ویژه"], ["🧭", "امکان‌سنجی"], ["📍", "عمومی"],
+  ["🏢", "سازمانی"], ["🔌", "تجهیزات"], ["🗺️", "موقعیت"], ["⚡", "فوری"], ["🏠", "خانگی"], ["📡", "مخابراتی"]
 ];
 const ORDER_TEMPLATE_META = [
   ["paid", "پیامک ثبت سفارش پرداخت‌شده (اختیاری؛ فقط اگر برای نوع سفارش فعال باشد)"],
+  ["done", "پیامک «انجام شد»"],
+  ["problem", "پیامک «مشکل‌دار شد»"],
+  ["refund", "پیامک تأیید استرداد وجه"],
+  ["unpaid_reminder", "پیامک یادآوری خودکار پرداخت‌نشده"],
+  ["followup_sms", "پیامک پیگیری دستی پرداخت‌نشده"]
+];
+const ORDER_SMS_EVENT_META = [
+  ["paid", "پیامک تأیید پرداخت (در کنار گزینهٔ هر نوع سفارش)"],
   ["done", "پیامک «انجام شد»"],
   ["problem", "پیامک «مشکل‌دار شد»"],
   ["refund", "پیامک تأیید استرداد وجه"],
@@ -73,6 +90,7 @@ let ordersAutoTimer = null;
 function orderTabAllowed(tab) {
   if (!state.user) return false;
   if (tab === "finance") return canAny(["orders.finance", "orders.admin"]);
+  if (tab === "sitefinance" || tab === "customers") return canAny(["orders.finance", "orders.admin"]);
   if (tab === "all" || tab === "settings") return can("orders.admin");
   return canAny(["orders.view", "orders.manage", "orders.finance", "orders.admin"]);
 }
@@ -87,7 +105,15 @@ function orderSlaCell(r) {
   return `${faDateTime(r.sla_due_at)}${r.sla_overdue ? ` ${pill("خارج از مهلت", "bad")}` : ""}`;
 }
 function orderCustomerCell(r) {
-  return `<b>${esc(r.customer_name || "—")}</b>${r.customer_phone ? `<br><small class="muted" dir="ltr">${esc(r.customer_phone)}</small>` : ""}`;
+  const main = r.customer_label || r.customer_name || "—";
+  const sub = [];
+  if (r.customer_label && r.customer_name && r.customer_label !== r.customer_name) sub.push(esc(r.customer_name));
+  if (r.customer_phone) sub.push(`<span dir="ltr">${esc(r.customer_phone)}</span>`);
+  if (r.province) sub.push(esc(r.province));
+  return `<b>${esc(main)}</b>${sub.length ? `<br><small class="muted">${sub.join(" • ")}</small>` : ""}`;
+}
+function orderProvinceCell(r) {
+  return r.province ? esc(r.province) : "—";
 }
 
 /* ------------------------------ page ------------------------------ */
@@ -113,8 +139,20 @@ PAGES.orders = async () => {
     html += await ordersDashboardHtml();
     return html;
   }
+  if (tab === "map") {
+    html += ordersMapHtml(summary);
+    return html;
+  }
   if (tab === "settings") {
     html += await ordersSettingsHtml();
+    return html;
+  }
+  if (tab === "customers") {
+    html += await ordersSiteCustomersHtml();
+    return html;
+  }
+  if (tab === "sitefinance") {
+    html += await ordersSiteFinanceHtml();
     return html;
   }
   html += ordersListHtml(tab, summary);
@@ -226,19 +264,20 @@ function ordersTableHtml(tab, rows, summary) {
   const idCell = (r) => `<td><b>#${faDigits(r.id)}</b></td>`;
   const typeTd = (r) => `<td>${orderTypeCell(r)}</td>`;
   const custTd = (r) => `<td class="wrap">${orderCustomerCell(r)}</td>`;
+  const provTd = (r) => `<td>${orderProvinceCell(r)}</td>`;
   const amountTd = (r) => `<td>${money(r.amount)}</td>`;
   const viewBtn = (r, label = "مشاهده") => `<button type="button" class="btn sm ghost" data-action="open-order" data-id="${r.id}">${esc(label)}</button>`;
   const claimBtn = (r) => (canClaim && r.order_type_id && r.payment_status === "paid" && r.status === "new"
     ? `<button type="button" class="btn sm primary" data-action="order-claim" data-id="${r.id}">من برمیدارم</button> ` : "");
 
   if (tab === "queue") {
-    head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>مبلغ</th><th>زمان ثبت</th><th>مهلت انجام</th><th>عملیات</th></tr>`;
+    head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>استان</th><th>مبلغ</th><th>زمان ثبت</th><th>مهلت انجام</th><th>عملیات</th></tr>`;
     emptyText = "سفارش جدیدی در صف شما نیست.";
-    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${amountTd(r)}<td>${faDateTime(r.source_created_at || r.created_at)}</td><td>${orderSlaCell(r)}</td><td>${claimBtn(r)}${viewBtn(r)}</td>`;
+    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${provTd(r)}${amountTd(r)}<td>${faDateTime(r.source_created_at || r.created_at)}</td><td>${orderSlaCell(r)}</td><td>${claimBtn(r)}${viewBtn(r)}</td>`;
   } else if (tab === "mine") {
-    head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>مبلغ</th><th>وضعیت</th><th>زمان ثبت</th><th>عملیات</th></tr>`;
+    head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>استان</th><th>مبلغ</th><th>وضعیت</th><th>زمان ثبت</th><th>عملیات</th></tr>`;
     emptyText = "هنوز سفارشی برنداشته‌اید. از تب «صف کارشناسان» سفارش بردارید.";
-    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${amountTd(r)}<td>${orderStatusPill(r.status)}</td><td>${faDateTime(r.source_created_at || r.created_at)}</td><td>${viewBtn(r, "جزئیات و اقدام")}</td>`;
+    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${provTd(r)}${amountTd(r)}<td>${orderStatusPill(r.status)}</td><td>${faDateTime(r.source_created_at || r.created_at)}</td><td>${viewBtn(r, "جزئیات و اقدام")}</td>`;
   } else if (tab === "unpaid") {
     head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>مبلغ</th><th>زمان ثبت</th><th>وضعیت پیگیری</th><th>تعداد پیگیری</th><th>یادآوری خودکار</th><th>عملیات</th></tr>`;
     emptyText = "سفارش پرداخت‌نشدهٔ بازی برای پیگیری وجود ندارد.";
@@ -252,9 +291,9 @@ function ordersTableHtml(tab, rows, summary) {
     emptyText = "درخواست استرداد یا سفارش مشکل‌داری وجود ندارد.";
     cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${amountTd(r)}<td>${r.refund_amount !== null && r.refund_amount !== undefined ? money(r.refund_amount) : "—"}</td><td>${orderStatusPill(r.status)}</td><td>${esc(r.claimed_by_name || "—")}</td><td>${r.refund_requested_at ? faDateTime(r.refund_requested_at) : "—"}</td><td>${viewBtn(r, "بررسی استرداد")}</td>`;
   } else {
-    head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>مبلغ</th><th>پرداخت</th><th>وضعیت</th><th>کارشناس</th><th>زمان ثبت</th><th>عملیات</th></tr>`;
+    head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>استان</th><th>مبلغ</th><th>پرداخت</th><th>وضعیت</th><th>کارشناس</th><th>زمان ثبت</th><th>عملیات</th></tr>`;
     emptyText = "سفارشی یافت نشد.";
-    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${amountTd(r)}<td>${orderPaymentPill(r.payment_status)}</td><td>${orderStatusPill(r.status)}</td><td>${esc(r.claimed_by_name || "—")}</td><td>${faDateTime(r.source_created_at || r.created_at)}</td><td>${viewBtn(r)}</td>`;
+    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${provTd(r)}${amountTd(r)}<td>${orderPaymentPill(r.payment_status)}</td><td>${orderStatusPill(r.status)}</td><td>${esc(r.claimed_by_name || "—")}</td><td>${faDateTime(r.source_created_at || r.created_at)}</td><td>${viewBtn(r)}</td>`;
   }
 
   let body = "";
@@ -350,6 +389,121 @@ async function ordersDashboardHtml() {
   return cards + table;
 }
 
+/* ------------------------------ requests map ------------------------------ */
+
+function mapDateInput(id, iso) {
+  return `<input type="text" inputmode="numeric" autocomplete="off" data-jdate id="${id}" value="${esc(jDate(iso))}" placeholder="مثلاً ${faDigits(todayJalali())}">`;
+}
+
+function ordersMapHtml(summary) {
+  const f = state.orderFilters || {};
+  const from = f.mapFrom || todayStr();
+  const to = f.mapTo || todayStr();
+  const types = (summary && Array.isArray(summary.types)) ? summary.types : [];
+  const toolbar = `<div class="panel">
+    <div class="panel-head"><h4>نقشه سراسری درخواست‌ها</h4><span>همهٔ درخواست‌های دارای موقعیت مکانی در بازهٔ دلخواه شما</span></div>
+    <div class="toolbar" style="align-items:flex-end;flex-wrap:wrap;gap:10px">
+      <label class="field">از تاریخ${mapDateInput("mapFrom", from)}</label>
+      <label class="field">تا تاریخ${mapDateInput("mapTo", to)}</label>
+      <label class="field">نوع سفارش<select id="mapTypeId">${optionsFrom(types, "id", "title", f.typeId || "", "همه انواع")}</select></label>
+      <button type="button" class="btn primary" id="mapApplyBtn">نمایش روی نقشه</button>
+      <button type="button" class="btn ghost" id="mapTodayBtn">امروز</button>
+      <span id="mapCount" class="muted"></span>
+    </div>
+    <div id="mapLegend" class="map-legend"></div>
+    <div id="ordersMap" class="map-picker map-large"></div>
+    <p class="muted" style="margin-top:8px">آیکن هر نوع سفارش را می‌توانید در تب «تنظیمات و اتصال سایت» → «انواع سفارش» تعیین کنید. هر نوع سفارش روی نقشه با آیکن اختصاصی خودش نمایش داده می‌شود.</p>
+  </div>`;
+  setTimeout(mountOrdersMap, 0);
+  return toolbar;
+}
+
+function mountOrdersMap() {
+  const box = $("#ordersMap");
+  if (!box) return;
+  if (typeof L === "undefined") {
+    box.innerHTML = `<div class="muted" style="padding:20px">کتابخانهٔ نقشه بارگذاری نشد؛ اتصال اینترنت را بررسی کنید.</div>`;
+    return;
+  }
+  const map = createLeafletMap(box, [32.6539, 51.6660], 6);
+  if (!map) return;
+  map.invalidateSize();
+  const layer = L.layerGroup().addTo(map);
+  const countEl = $("#mapCount");
+  const legendEl = $("#mapLegend");
+
+  const load = async () => {
+    const fromIso = parseJalaliInput($("#mapFrom") ? $("#mapFrom").value : "");
+    const toIso = parseJalaliInput($("#mapTo") ? $("#mapTo").value : "");
+    if (fromIso === null || toIso === null) { toast("تاریخ واردشده معتبر نیست. نمونه: " + todayJalali(), "error"); return; }
+    state.orderFilters.mapFrom = fromIso || "";
+    state.orderFilters.mapTo = toIso || "";
+    const typeId = $("#mapTypeId") ? $("#mapTypeId").value : "";
+    const params = new URLSearchParams();
+    if (fromIso) params.set("from", fromIso);
+    if (toIso) params.set("to", toIso);
+    if (typeId) params.set("typeId", typeId);
+    let data;
+    try { data = await GET(`/api/orders/map?${params.toString()}`); }
+    catch (e) { toast(e.message || "خطا در دریافت موقعیت‌ها", "error"); return; }
+    layer.clearLayers();
+    const bounds = [];
+    const legend = {};
+    for (const o of (data.orders || [])) {
+      const lat = Number(o.latitude), lng = Number(o.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      bounds.push([lat, lng]);
+      const emoji = o.order_type_icon || "📍";
+      const key = o.order_type_id ? String(o.order_type_id) : "0";
+      if (!legend[key]) legend[key] = { title: o.order_type_title || "بدون نوع", icon: emoji, count: 0 };
+      legend[key].count += 1;
+      const marker = L.marker([lat, lng], {
+        icon: L.divIcon({ className: "map-emoji", html: `<span>${esc(emoji)}</span>`, iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -30] })
+      });
+      const cust = o.customer_label || o.customer_name || "—";
+      marker.bindPopup(`<div style="font-family:inherit;direction:rtl;min-width:210px;line-height:1.9">
+        <b>#${faDigits(o.id)} — ${esc(o.order_type_title || "بدون نوع")}</b><br>
+        مشتری: ${esc(cust)}${o.customer_phone ? ` — <span dir="ltr">${esc(o.customer_phone)}</span>` : ""}<br>
+        ${o.province ? `استان: ${esc(o.province)}<br>` : ""}
+        مبلغ: ${money(o.amount)}<br>
+        <small>${faDateTime(o.source_created_at || o.created_at)}</small><br>
+        <button type="button" class="btn sm primary" data-action="open-order" data-id="${o.id}" style="margin-top:6px">مشاهدهٔ سفارش</button></div>`);
+      layer.addLayer(marker);
+    }
+    if (countEl) countEl.textContent = `${faDigits((data.orders || []).length)} درخواست روی نقشه`;
+    if (legendEl) {
+      const items = Object.values(legend).sort((a, b) => b.count - a.count);
+      legendEl.innerHTML = items.length
+        ? items.map((x) => `<span class="map-legend-item"><span class="map-legend-ico">${esc(x.icon)}</span> ${esc(x.title)} <b>${faDigits(x.count)}</b></span>`).join("")
+        : "";
+    }
+    if (bounds.length === 1) map.setView(bounds[0], 13);
+    else if (bounds.length > 1) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
+    else map.setView([32.6539, 51.6660], 6);
+  };
+
+  const applyBtn = $("#mapApplyBtn");
+  if (applyBtn) applyBtn.addEventListener("click", load);
+  const todayBtn = $("#mapTodayBtn");
+  if (todayBtn) todayBtn.addEventListener("click", () => {
+    if ($("#mapFrom")) $("#mapFrom").value = todayJalali();
+    if ($("#mapTo")) $("#mapTo").value = todayJalali();
+    load();
+  });
+  load();
+}
+
+/* Rebuild the page map after a modal closes (the shared Leaflet cleanup removes it). */
+(function bindOrdersMapRestore() {
+  const dialog = document.getElementById("modal");
+  if (!dialog) return;
+  dialog.addEventListener("close", () => {
+    if (state.page === "orders" && state.ordersTab === "map" && $("#ordersMap")) {
+      setTimeout(() => { if ($("#ordersMap")) mountOrdersMap(); }, 60);
+    }
+  });
+})();
+
 /* ------------------------------ order detail modal ------------------------------ */
 
 async function openOrderDetail(id) {
@@ -367,9 +521,10 @@ async function openOrderDetail(id) {
 
   const kv = [];
   const addKv = (label, value) => kv.push(`<div><b>${esc(label)}</b>${value}</div>`);
-  addKv("نوع سفارش", o.order_type_title ? esc(o.order_type_title) : pill("بدون نوع", "warn"));
+  addKv("نوع سفارش", o.order_type_title ? `${o.order_type_icon ? `${esc(o.order_type_icon)} ` : ""}${esc(o.order_type_title)}` : pill("بدون نوع", "warn"));
   addKv("مبلغ سفارش", `${money(o.amount)}${o.currency && o.currency !== "IRT" ? ` (${esc(o.currency)})` : ""}`);
-  addKv("مشتری", `${esc(o.customer_name || "—")}${o.customer_phone ? ` — <span dir="ltr">${esc(o.customer_phone)}</span>` : ""}${o.customer_national_id ? `<br><small class="muted">کد ملی: ${esc(o.customer_national_id)}</small>` : ""}${o.customer_address ? `<br><small class="muted">${esc(o.customer_address)}</small>` : ""}`);
+  const custMain = o.customer_label || o.customer_name || "—";
+  addKv("مشتری", `${esc(custMain)}${o.customer_label && o.customer_name && o.customer_label !== o.customer_name ? ` <small class="muted">(${esc(o.customer_name)})</small>` : ""}${o.customer_phone ? ` — <span dir="ltr">${esc(o.customer_phone)}</span>` : ""}${o.customer_national_id ? `<br><small class="muted">کد ملی: ${esc(o.customer_national_id)}</small>` : ""}${o.province ? `<br><small class="muted">استان: ${esc(o.province)}</small>` : ""}${o.customer_address ? `<br><small class="muted">${esc(o.customer_address)}</small>` : ""}`);
   addKv("پرونده مشتری در حسابداری", o.customer_id ? `#${faDigits(o.customer_id)}${o.customer_record_name ? ` — ${esc(o.customer_record_name)}` : ""}` : "هنوز مشتری ساخته نشده (فقط سفارش‌های پرداخت‌شده مشتری خودکار می‌سازند)");
   addKv("روش پرداخت / کد تراکنش", `${esc(LABELS.method[o.payment_method] || o.payment_method || "—")}${o.transaction_id ? ` / <span dir="ltr">${esc(o.transaction_id)}</span>` : ""}`);
   addKv("منبع سفارش", `${o.source === "wordpress" ? "سایت وردپرس" : "ثبت دستی"}${o.source_site ? ` (${esc(o.source_site)})` : ""}${o.external_form_id ? ` — فرم #${faDigits(o.external_form_id)}، ورودی #${faDigits(o.external_entry_id || 0)}` : ""}${o.form_title ? `<br><small class="muted">${esc(o.form_title)}</small>` : ""}`);
@@ -395,7 +550,12 @@ async function openOrderDetail(id) {
 
   const fieldRows = (data.fieldValues || []).map((f) => `<tr><td>${esc(f.label)}</td><td class="wrap">${esc(f.value)}</td><td class="mono">${esc(f.id)}</td></tr>`).join("");
   const fieldsPanel = `<div class="panel-head"><h4>اطلاعات ثبت‌شده در فرم سایت</h4><span>${faDigits((data.fieldValues || []).length)} فیلد</span></div>
-    <div class="table-wrap" style="margin-bottom:14px"><table class="data-table"><thead><tr><th>عنوان</th><th>مقدار</th><th>شناسه فیلد</th></tr></thead><tbody>${fieldRows || emptyRow(3, "فیلدی از فرم ثبت نشده است.")}</tbody></table></div>`;
+    <div class="table-wrap" style="margin-bottom:14px"><table class="data-table"><thead><tr><th>عنوان</th><th>مقدار</th><th>شناسه فیلد</th></tr></thead><tbody>${fieldRows || emptyRow(3, "فیلدی از فرم ثبت نشده است.")}</tbody></table></div>
+    <p class="muted" style="margin:-6px 0 14px">عنوان فیلدها را می‌توانید در «تنظیمات و اتصال سایت» → ویرایش نگاشت همان فرم تغییر دهید تا در همهٔ سفارش‌های آن فرم اعمال شود.</p>`;
+
+  const hasGeo = o.latitude !== null && o.latitude !== undefined && o.longitude !== null && o.longitude !== undefined;
+  const locationPanel = hasGeo ? `<div class="panel-head"><h4>موقعیت مکانی روی نقشه</h4><span dir="ltr">${esc(String(o.latitude))}, ${esc(String(o.longitude))}</span></div>
+    <div id="orderDetailMap" class="map-picker" style="margin-bottom:14px"></div>` : "";
 
   /* --- action panels --- */
   const sections = [];
@@ -472,20 +632,18 @@ async function openOrderDetail(id) {
     </div>`);
   }
   if (a.canRefundDecide) {
-    const accountOpts = (data.accounts || []).map((acc) => opt(acc.id, `${acc.title}`, "")).join("");
     sections.push(`<div class="panel" style="padding:14px;box-shadow:none;margin-bottom:14px">
       <div class="panel-head"><h4>تصمیم استرداد وجه</h4><span>مبلغ درخواستی: ${money(o.refund_amount || 0)}</span></div>
       ${o.refund_note ? `<div class="alert info">دلیل کارشناس (${esc(o.refund_requested_by_name || "—")}): ${esc(o.refund_note)}</div>` : ""}
       <div class="form-grid">
         <label class="field">روش پرداخت استرداد<select name="refundMethod">${ORDER_PAYMENT_METHODS.map(([k, v]) => opt(k, v, "cash")).join("")}</select></label>
-        <label class="field">حساب پرداخت (اختیاری)<select name="refundAccountId">${opt("", "بدون حساب", "")}${accountOpts}</select></label>
         <label class="field wide">توضیح تصمیم (برای رد درخواست الزامی است)<textarea name="refundDecisionNote" maxlength="1000"></textarea></label>
       </div>
       <div class="dialog-actions" style="justify-content:flex-start;margin-top:12px">
         <button type="button" class="btn primary" data-decision="approve">تأیید و ثبت پرداخت استرداد</button>
         <button type="button" class="btn danger" data-decision="reject">رد درخواست استرداد</button>
       </div>
-      <small class="muted">با تأیید، سند پرداخت خروجی با دستهٔ «استرداد وجه سفارش» در امور مالی ثبت و پورسانت سفارش صفر می‌شود.</small>
+      <small class="muted">با تأیید، خروجی وجه در دفتر مالی مستقل سرویس سایت ثبت می‌شود (جدا از امور مالی پروژه‌های فیبر) و پورسانت سفارش صفر می‌شود.</small>
     </div>`);
   }
   if (a.canAssignType) {
@@ -523,6 +681,7 @@ async function openOrderDetail(id) {
     <div class="panel-head"><h4>مشخصات سفارش</h4><span>آخرین به‌روزرسانی: ${faDateTime(o.updated_at)}</span></div>
     <div class="kv" style="margin-bottom:14px">${kv.join("")}</div>
     ${fieldsPanel}
+    ${locationPanel}
     <div class="panel-head"><h4>پیامک‌های سفارش</h4><span>${faDigits((data.notifications || []).length)} پیامک</span></div>
     <div class="panel" style="padding:8px 14px;box-shadow:none;margin-bottom:14px">${notifsHtml || `<div class="muted">هنوز پیامکی برای این سفارش ثبت نشده است.</div>`}</div>
     <div class="panel-head"><h4>سابقهٔ پیگیری پرداخت‌نشده</h4><span>${faDigits((data.followups || []).length)} مورد</span></div>
@@ -587,10 +746,10 @@ async function openOrderDetail(id) {
         const note = val("refundDecisionNote");
         if (decision === "reject" && note.length < 3) throw new Error("دلیل رد درخواست استرداد را بنویسید.");
         if (decision === "approve") {
-          const ok = confirm(`استرداد ${money(o.refund_amount || 0)} برای سفارش #${faDigits(id)} ثبت شود؟ سند پرداخت خروجی در امور مالی ایجاد و پورسانت صفر می‌شود.`);
+          const ok = confirm(`استرداد ${money(o.refund_amount || 0)} برای سفارش #${faDigits(id)} ثبت شود؟ خروجی وجه در دفتر مالی مستقل سایت ثبت و پورسانت صفر می‌شود.`);
           if (!ok) { btn.disabled = false; return; }
         }
-        const body = { decision, note, method: val("refundMethod") || "cash", accountId: val("refundAccountId") ? Number(val("refundAccountId")) : null };
+        const body = { decision, note, method: val("refundMethod") || "cash" };
         await POST(`/api/orders/${id}/refund-decision`, body);
         toast(decision === "approve" ? "استرداد وجه تأیید و سند مالی ثبت شد." : "درخواست استرداد رد شد و سفارش به وضعیت مشکل‌دار برگشت.");
         await refresh();
@@ -635,6 +794,19 @@ async function openOrderDetail(id) {
         await refresh();
       });
 
+      const mapBox = form.querySelector("#orderDetailMap");
+      if (mapBox && typeof L !== "undefined" && Number.isFinite(Number(o.latitude)) && Number.isFinite(Number(o.longitude))) {
+        setTimeout(() => {
+          if (form.querySelector("#orderDetailMap") !== document.querySelector("#orderDetailMap")) return;
+          const m = createLeafletMap(mapBox, [Number(o.latitude), Number(o.longitude)], 15);
+          if (!m) return;
+          m.invalidateSize();
+          L.marker([Number(o.latitude), Number(o.longitude)], {
+            icon: L.divIcon({ className: "map-emoji", html: `<span>${esc(o.order_type_icon || "📍")}</span>`, iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -30] })
+          }).addTo(m).bindPopup(`<b style="font-family:inherit">#${faDigits(o.id)}${o.order_type_title ? ` — ${esc(o.order_type_title)}` : ""}</b>`);
+        }, 90);
+      }
+
       const methodSel = form.querySelector("[name=followupMethod]");
       if (methodSel) {
         const syncFollowupFields = () => {
@@ -647,6 +819,187 @@ async function openOrderDetail(id) {
         methodSel.addEventListener("change", syncFollowupFields);
         syncFollowupFields();
       }
+    }
+  });
+}
+
+/* ------------------------------ site customers tab (isolated from the fiber customer list) ------------------------------ */
+
+async function ordersSiteCustomersHtml() {
+  const f = state.orderFilters || {};
+  setTimeout(async () => {
+    const wrap = $("#siteCustWrap");
+    if (!wrap) return;
+    try {
+      const params = new URLSearchParams();
+      if (f.custQ) params.set("q", f.custQ);
+      const data = await GET(`/api/orders/site-customers?${params.toString()}`);
+      if (!$("#siteCustWrap")) return;
+      wrap.innerHTML = siteCustomersTableHtml(data);
+    } catch (e) {
+      wrap.innerHTML = `<div class="panel"><div class="alert bad">${esc(e.message || "خطا در دریافت مشتریان سایت")}</div></div>`;
+    }
+  }, 0);
+  setTimeout(() => {
+    const form = $("#siteCustForm");
+    if (form) form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      state.orderFilters.custQ = String((new FormData(form)).get("q") || "").trim();
+      renderPage();
+    });
+  }, 0);
+  return `<div class="alert info">این فهرست فقط مشتریانی است که به‌طور خودکار از سفارش‌های پرداخت‌شدهٔ سایت ساخته شده‌اند و کاملاً از «مشتریان پروژه‌های فیبر / امور مالی» جدا نگه داشته می‌شود.</div>
+    <form class="toolbar" id="siteCustForm">
+      <input type="text" name="q" placeholder="جستجو: نام، موبایل، کد ملی" value="${esc(f.custQ || "")}" style="flex:1;min-width:220px">
+      <button type="submit" class="btn primary">جستجو</button>
+    </form>
+    <div id="siteCustWrap"><div class="panel"><div class="muted">در حال دریافت مشتریان سایت...</div></div></div>`;
+}
+
+function siteCustomersTableHtml(data) {
+  const rows = data.customers || [];
+  const t = data.totals || {};
+  const cards = `<div class="stats-grid">
+    <div class="stat-card"><div class="stat-top"><span>تعداد مشتریان سایت</span><span class="stat-icon">👤</span></div><div class="stat-value">${faDigits(t.customers || rows.length)}</div><div class="stat-foot">جدا از مشتریان پروژه‌های فیبر</div></div>
+    <div class="stat-card"><div class="stat-top"><span>مجموع پرداخت موفق</span><span class="stat-icon">✓</span></div><div class="stat-value sm">${money(t.paidTotal || 0)}</div></div>
+    <div class="stat-card"><div class="stat-top"><span>مجموع استرداد</span><span class="stat-icon">↩</span></div><div class="stat-value sm">${money(t.refundTotal || 0)}</div></div>
+  </div>`;
+  const body = rows.length ? rows.map((c) => `<tr>
+    <td><b>${esc(c.full_name || "—")}</b></td>
+    <td dir="ltr">${esc(c.phone || "—")}</td>
+    <td>${esc(c.national_id || "—")}</td>
+    <td>${faDigits(c.orders_count || 0)}</td>
+    <td>${faDigits(c.paid_count || 0)}</td>
+    <td>${money(c.paid_total || 0)}</td>
+    <td>${Number(c.refund_total || 0) > 0 ? `<span class="balance-negative">${money(c.refund_total)}</span>` : "—"}</td>
+    <td>${c.last_order_at ? faDateTime(c.last_order_at) : "—"}</td>
+  </tr>`).join("") : emptyRow(8, "هنوز مشتری‌ای از سفارش‌های سایت ساخته نشده است.");
+  return `${cards}<div class="table-panel"><div class="table-wrap"><table class="data-table">
+    <thead><tr><th>نام</th><th>موبایل</th><th>کد ملی</th><th>تعداد سفارش</th><th>پرداخت‌شده</th><th>مبلغ کل پرداخت</th><th>استرداد</th><th>آخرین سفارش</th></tr></thead>
+    <tbody>${body}</tbody></table></div></div>`;
+}
+
+/* ------------------------------ site finance tab (isolated ledger) ------------------------------ */
+
+function ordersSiteFinanceHtml() {
+  const f = state.orderFilters || {};
+  const from = f.finFrom || todayStr();
+  const to = f.finTo || todayStr();
+  setTimeout(async () => {
+    const wrap = $("#siteFinWrap");
+    if (!wrap) return;
+    const fromIso = parseJalaliInput($("#finFrom") ? $("#finFrom").value : "");
+    const toIso = parseJalaliInput($("#finTo") ? $("#finTo").value : "");
+    if (fromIso === null || toIso === null) {
+      wrap.innerHTML = `<div class="panel"><div class="alert bad">تاریخ واردشده معتبر نیست. نمونه: ${esc(todayJalali())}</div></div>`;
+      return;
+    }
+    state.orderFilters.finFrom = fromIso || "";
+    state.orderFilters.finTo = toIso || "";
+    try {
+      const params = new URLSearchParams();
+      if (fromIso) params.set("from", fromIso);
+      if (toIso) params.set("to", toIso);
+      const data = await GET(`/api/orders/site-finance?${params.toString()}`);
+      if (!$("#siteFinWrap")) return;
+      wrap.innerHTML = siteFinanceHtml(data);
+    } catch (e) {
+      wrap.innerHTML = `<div class="panel"><div class="alert bad">${esc(e.message || "خطا در دریافت اطلاعات مالی")}</div></div>`;
+    }
+  }, 0);
+  setTimeout(() => {
+    const apply = $("#finApplyBtn");
+    if (apply) apply.addEventListener("click", () => renderPage());
+    const todayBtn = $("#finTodayBtn");
+    if (todayBtn) todayBtn.addEventListener("click", () => {
+      if ($("#finFrom")) $("#finFrom").value = todayJalali();
+      if ($("#finTo")) $("#finTo").value = todayJalali();
+      renderPage();
+    });
+    const addBtn = $("#finAddBtn");
+    if (addBtn) addBtn.addEventListener("click", openSiteFinanceManualModal);
+  }, 0);
+  return `<div class="alert info">این بخش صورت‌حساب سرویس سایت است و هیچ ارتباطی با امور مالی پروژه‌های فیبر ندارد. ورودی‌ها از پرداخت‌های موفق سایت و خروجی‌ها (استرداد/هزینه) از دفتر مالی مستقل سایت محاسبه می‌شوند.</div>
+    <div class="toolbar" style="align-items:flex-end;flex-wrap:wrap;gap:10px">
+      <label class="field">از تاریخ${mapDateInput("finFrom", from)}</label>
+      <label class="field">تا تاریخ${mapDateInput("finTo", to)}</label>
+      <button type="button" class="btn primary" id="finApplyBtn">نمایش</button>
+      <button type="button" class="btn ghost" id="finTodayBtn">امروز</button>
+      <button type="button" class="btn ghost" id="finAddBtn">+ ثبت تراکنش مالی سایت</button>
+    </div>
+    <div id="siteFinWrap"><div class="panel"><div class="muted">در حال محاسبه...</div></div></div>`;
+}
+
+function siteFinanceHtml(data) {
+  const t = data.totals || {};
+  const cards = `<div class="stats-grid">
+    <div class="stat-card"><div class="stat-top"><span>دریافتی از سایت</span><span class="stat-icon">↑</span></div><div class="stat-value sm">${money(t.ordersIn || 0)}</div><div class="stat-foot">${faDigits(t.paidCount || 0)} سفارش پرداخت‌شده در این بازه</div></div>
+    <div class="stat-card"><div class="stat-top"><span>جمع کل ورودی</span><span class="stat-icon">＋</span></div><div class="stat-value sm">${money(t.totalIn || 0)}</div><div class="stat-foot">شامل ${money(t.manualIn || 0)} دریافت متفرقه</div></div>
+    <div class="stat-card"><div class="stat-top"><span>جمع کل خروجی</span><span class="stat-icon">−</span></div><div class="stat-value sm">${money(t.totalOut || 0)}</div><div class="stat-foot">استرداد ${money(t.refundOut || 0)} • سایر ${money(t.otherOut || 0)}</div></div>
+    <div class="stat-card"><div class="stat-top"><span>مانده سرویس سایت</span><span class="stat-icon">∑</span></div><div class="stat-value sm">${money(t.net || 0)}</div><div class="stat-foot">پورسانت تعلق‌گرفته: ${money(t.commissionTotal || 0)}</div></div>
+  </div>`;
+  const ledger = [];
+  for (const o of (data.orders || [])) {
+    const cust = o.customer_label || o.customer_name || "";
+    ledger.push({
+      at: o.source_created_at || o.created_at, kind: "in", ref: `#${o.id}`, amount: Number(o.amount || 0), method: "online",
+      category: "دریافت پرداخت سفارش سایت",
+      desc: `${o.order_type_icon ? o.order_type_icon + " " : ""}${o.order_type_title || ""}${cust ? " — " + cust : ""}`.trim()
+    });
+  }
+  for (const f of (data.finance || [])) {
+    ledger.push({
+      at: `${f.occurred_on} 12:00:00`, kind: f.direction === "in" ? "in" : "out",
+      ref: f.order_id ? `#${f.order_id}` : "—", amount: Number(f.amount || 0), method: f.method,
+      category: f.category || (f.direction === "in" ? "دریافت" : "هزینه"), desc: f.description || ""
+    });
+  }
+  ledger.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const body = ledger.length ? ledger.map((r) => `<tr>
+    <td>${faDateTime(r.at)}</td>
+    <td>${r.kind === "in" ? pill("ورودی", "good") : pill("خروجی", "bad")}</td>
+    <td class="wrap">${esc(r.category)}</td>
+    <td class="wrap">${esc(r.desc || "—")}</td>
+    <td>${esc(r.ref || "—")}</td>
+    <td>${esc(ORDER_PAYMENT_METHODS.find(([k]) => k === r.method)?.[1] || r.method || "—")}</td>
+    <td class="${r.kind === "in" ? "balance-positive" : "balance-negative"}">${r.kind === "in" ? "+" : "−"}${money(r.amount)}</td>
+  </tr>`).join("") : emptyRow(7, "در این بازه تراکنشی ثبت نشده است.");
+  return `${cards}<div class="table-panel"><div class="table-wrap"><table class="data-table">
+    <thead><tr><th>تاریخ</th><th>نوع</th><th>دسته</th><th>شرح</th><th>مرجع</th><th>روش</th><th>مبلغ</th></tr></thead>
+    <tbody>${body}</tbody></table></div></div>`;
+}
+
+function openSiteFinanceManualModal() {
+  const html = `<div class="form-grid">
+    <label class="field">نوع تراکنش<select name="direction">${opt("in", "ورودی (دریافت)", "out")}${opt("out", "خروجی (پرداخت/هزینه)", "out")}</select></label>
+    <label class="field">مبلغ (تومان) *<input name="amount" type="number" min="1" step="1"></label>
+    <label class="field">روش<select name="method">${ORDER_PAYMENT_METHODS.map(([k, v]) => opt(k, v, "cash")).join("")}</select></label>
+    <label class="field">تاریخ (شمسی)${jInput("date", todayStr())}</label>
+    <label class="field">دسته<input name="category" maxlength="120" placeholder="مثلاً پورسانت کارشناس / هزینه حمل"></label>
+    <label class="field">شماره سفارش مرتبط (اختیاری)<input name="orderId" type="number" min="1" step="1"></label>
+    <label class="field wide">شرح<textarea name="description" maxlength="500" rows="2"></textarea></label>
+  </div>
+  <div class="alert info" style="margin-top:12px">این تراکنش فقط در دفتر مالی سرویس سایت ثبت می‌شود و به امور مالی پروژه‌های فیبر ارتباطی ندارد.</div>`;
+  openModal({
+    title: "ثبت تراکنش مالی سرویس سایت",
+    wide: true,
+    html,
+    submitText: "ثبت تراکنش",
+    async onSubmit(fd) {
+      const amount = Number(fd.get("amount"));
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error("مبلغ معتبر نیست.");
+      await POST("/api/orders/site-finance/manual", {
+        direction: String(fd.get("direction") || "out"),
+        amount,
+        method: String(fd.get("method") || "cash"),
+        category: String(fd.get("category") || "").trim(),
+        description: String(fd.get("description") || "").trim(),
+        date: String(fd.get("date") || ""),
+        orderId: fd.get("orderId") ? Number(fd.get("orderId")) : null
+      });
+      closeModal();
+      toast("تراکنش مالی سایت ثبت شد.");
+      await renderPage();
     }
   });
 }
@@ -689,6 +1042,12 @@ async function ordersSettingsHtml() {
           <small>سفارش‌های پرداخت‌نشدهٔ باز، یک بار به‌صورت خودکار پیامک یادآوری دریافت می‌کنند.</small>
         </div>
         <label class="field">تأخیر ارسال یادآوری خودکار (دقیقه)<input type="number" name="unpaidAutoSmsDelayMinutes" min="1" max="1440" step="1" value="${esc(String(s.unpaidAutoSmsDelayMinutes || 15))}"><small>بین ۱ تا ۱۴۴۰ دقیقه پس از ثبت سفارش در سایت</small></label>
+        <div class="field wide"><span>ارسال پیامک به مشتری برای رویدادها (فعال/غیرفعال)</span>
+          <div class="check-list" style="grid-template-columns:1fr 1fr">
+            ${ORDER_SMS_EVENT_META.map(([key, label]) => `<label><input type="checkbox" name="smsEv_${key}" ${(s.smsEvents && s.smsEvents[key]) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
+          </div>
+          <small>با غیرفعال کردن هر مورد، پیامک آن رویداد برای مشتری ارسال نمی‌شود (خود رویداد همچنان در تاریخچهٔ سفارش ثبت می‌شود).</small>
+        </div>
         ${ORDER_TEMPLATE_META.map(([key, label]) => `<label class="field wide">${esc(label)}<textarea name="tpl_${key}" maxlength="600" rows="2">${esc(templates[key] || "")}</textarea></label>`).join("")}
       </div>
       <p class="muted" style="margin:10px 0">متغیرهای قابل استفاده در متن پیامک: <span class="mono">{type}</span> <span class="mono">{name}</span> <span class="mono">{amount}</span> <span class="mono">{order_code}</span> <span class="mono">{tracking}</span> <span class="mono">{sla}</span></p>
@@ -698,21 +1057,25 @@ async function ordersSettingsHtml() {
 
   const typeRows = types.map((t) => {
     const users = (t.users || []).map((u) => pill(`${u.full_name}${u.commission_percent !== null && u.commission_percent !== undefined ? ` (${faDigits(u.commission_percent)}٪)` : ""}`, "info")).join("") || `<span class="muted">کارشناسی تعیین نشده</span>`;
+    const linkedForms = forms.filter((f) => Number(f.order_type_id) === Number(t.id))
+      .map((f) => `#${faDigits(f.form_id)}${f.form_title ? ` <small class="muted">(${esc(f.form_title)})</small>` : ""}`).join("، ") || `<span class="muted">—</span>`;
     return `<tr>
-      <td><b>${esc(t.title)}</b>${t.description ? `<br><small class="muted">${esc(t.description)}</small>` : ""}</td>
+      <td><b>${t.icon ? esc(t.icon) + " " : ""}${esc(t.title)}</b>${t.description ? `<br><small class="muted">${esc(t.description)}</small>` : ""}</td>
       <td>${faDigits(Number(t.commission_percent || 0))}٪</td>
       <td>${t.sla_hours ? `${faDigits(t.sla_hours)} ساعت` : "—"}</td>
       <td>${Number(t.notify_paid) === 1 ? pill("ارسال می‌شود", "info") : "—"}</td>
       <td>${Number(t.is_active) === 1 ? pill("فعال", "good") : pill("غیرفعال", "")}</td>
+      <td class="wrap">${linkedForms}</td>
       <td class="wrap">${users}</td>
       <td><button type="button" class="btn sm ghost" data-action="order-type-edit" data-id="${t.id}">ویرایش</button></td>
     </tr>`;
   }).join("");
   const typesPanel = `<div class="panel">
     <div class="panel-head"><h4>انواع سفارش، کارشناسان مجاز و پورسانت</h4><button type="button" class="btn primary sm" data-action="order-type-new">+ نوع سفارش جدید</button></div>
+    <p class="muted" style="margin-bottom:10px">هر نوع سفارش مشخص می‌کند داده‌های کدام فرم سایت را می‌خواند (ستون «فرم سایت متصل»). یک فرم فقط می‌تواند به یک نوع سفارش متصل باشد؛ اتصال را از بخش «فرم‌های وردپرس» زیر تغییر دهید.</p>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>نوع سفارش</th><th>پورسانت پیش‌فرض</th><th>مهلت SLA</th><th>پیامک تأیید پرداخت</th><th>وضعیت</th><th>کارشناسان و پورسانت اختصاصی</th><th>عملیات</th></tr></thead>
-      <tbody>${typeRows || emptyRow(7, "نوع سفارشی ثبت نشده است.")}</tbody>
+      <thead><tr><th>نوع سفارش</th><th>پورسانت پیش‌فرض</th><th>مهلت SLA</th><th>پیامک تأیید پرداخت</th><th>وضعیت</th><th>فرم سایت متصل</th><th>کارشناسان و پورسانت اختصاصی</th><th>عملیات</th></tr></thead>
+      <tbody>${typeRows || emptyRow(8, "نوع سفارشی ثبت نشده است.")}</tbody>
     </table></div>
   </div>`;
 
@@ -765,8 +1128,13 @@ async function ordersSettingsHtml() {
       const payload = {
         unpaidAutoSmsEnabled: Boolean(form.querySelector("[name=unpaidAutoSmsEnabled]").checked),
         unpaidAutoSmsDelayMinutes: delay,
+        smsEvents: {},
         templates: {}
       };
+      for (const [key] of ORDER_SMS_EVENT_META) {
+        const cb = form.querySelector(`[name=smsEv_${key}]`);
+        payload.smsEvents[key] = Boolean(cb && cb.checked);
+      }
       for (const [key] of ORDER_TEMPLATE_META) payload.templates[key] = String(fd.get(`tpl_${key}`) || "").trim();
       if (btn) btn.disabled = true;
       try {
@@ -836,6 +1204,7 @@ function openOrderTypeModal(type) {
     <label class="field">درصد پورسانت پیش‌فرض (%)<input name="commissionPercent" type="number" min="0" max="100" step="0.01" value="${esc(type ? String(Number(type.commission_percent || 0)) : "0")}"></label>
     <label class="field">مهلت SLA (ساعت)<input name="slaHours" type="number" min="0" max="2000" step="1" value="${type && type.sla_hours ? esc(String(type.sla_hours)) : ""}" placeholder="مثلاً 24 (خالی = بدون مهلت)"></label>
     <label class="field">ترتیب نمایش<input name="sortOrder" type="number" step="1" value="${esc(type ? String(type.sort_order || 0) : "0")}"></label>
+    <label class="field">آیکن نوع سفارش (روی نقشه و فهرست‌ها)<select name="icon">${ORDER_ICON_OPTIONS.map(([emoji, label]) => opt(emoji, `${emoji} ${label}`, (type && type.icon) || "📍")).join("")}</select></label>
     <div class="field"><span>گزینه‌ها</span>
       <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:#26364f"><input type="checkbox" name="notifyPaid" ${type && Number(type.notify_paid) === 1 ? "checked" : ""}> ارسال پیامک تأیید پرداخت از ERP</label>
       <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:#26364f"><input type="checkbox" name="isActive" ${!type || Number(type.is_active) === 1 ? "checked" : ""}> فعال</label>
@@ -869,6 +1238,7 @@ function openOrderTypeModal(type) {
         sortOrder: Number(fd.get("sortOrder") || 0),
         notifyPaid: Boolean(form.querySelector("[name=notifyPaid]").checked),
         isActive: Boolean(form.querySelector("[name=isActive]").checked),
+        icon: String(fd.get("icon") || ""),
         users: usersPayload
       };
       if (!payload.title) throw new Error("عنوان نوع سفارش الزامی است.");
@@ -910,7 +1280,12 @@ ACTIONS["order-form-edit"] = (el) => {
   const typeOpts = (data.types || []).filter((t) => Number(t.is_active) === 1 || Number(t.id) === Number(f.order_type_id))
     .map((t) => opt(t.id, t.title, f.order_type_id || "")).join("");
   const map = f.field_map || {};
-  const metaRows = (f.field_meta || []).map((m) => `<tr><td class="mono">${esc(String(m.id))}</td><td>${esc(m.label || "")}</td><td>${esc(m.type || "")}</td></tr>`).join("");
+  const labelOverrides = f.field_labels || {};
+  const metaRows = (f.field_meta || []).map((m) => {
+    const id = String(m.id);
+    const cur = labelOverrides[id] !== undefined && labelOverrides[id] !== null ? labelOverrides[id] : (m.label || "");
+    return `<tr><td class="mono">${esc(id)}</td><td><input name="lbl_${esc(id)}" maxlength="190" value="${esc(cur)}" placeholder="عنوان فیلد"></td><td>${esc(m.type || "")}</td></tr>`;
+  }).join("");
   const html = `<div class="form-grid">
     <label class="field wide">عنوان فرم<input name="formTitle" maxlength="190" value="${esc(f.form_title || "")}"></label>
     <label class="field">نوع سفارش<select name="orderTypeId">${opt("", "بدون نوع (نیازمند تعیین نوع)", f.order_type_id || "")}${typeOpts}</select></label>
@@ -921,8 +1296,8 @@ ACTIONS["order-form-edit"] = (el) => {
       </div>
       <small>در صورت نامشخص بودن شناسه‌ها، می‌توانید آن‌ها را از ستون «شناسه فیلد» جدول زیر بردارید.</small>
     </div>
-    <div class="field wide"><span>فیلدهای شناسایی‌شده در آخرین دریافت از سایت</span>
-      ${metaRows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>شناسه</th><th>عنوان</th><th>نوع</th></tr></thead><tbody>${metaRows}</tbody></table></div>` : `<div class="alert info">هنوز داده‌ای از این فرم دریافت نشده است. پس از اولین دریافت یا همگام‌سازی، فیلدها اینجا نمایش داده می‌شوند.</div>`}
+    <div class="field wide"><span>عنوان فیلدهای فرم (قابل ویرایش — این عنوان‌ها در همهٔ سفارش‌های این فرم نمایش داده می‌شوند)</span>
+      ${metaRows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>شناسه</th><th>عنوان (قابل ویرایش)</th><th>نوع</th></tr></thead><tbody>${metaRows}</tbody></table></div>` : `<div class="alert info">هنوز داده‌ای از این فرم دریافت نشده است. پس از اولین دریافت یا همگام‌سازی، فیلدها اینجا نمایش داده می‌شوند و می‌توانید عنوان‌شان را ویرایش کنید.</div>`}
     </div>
     <div class="field wide"><span>نکته</span><small>ذخیرهٔ این فرم باعث می‌شود تشخیص خودکار فیلدها غیرفعال شود. سفارش‌های بدون نوعِ قبلیِ همین فرم، پس از انتخاب نوع به‌صورت خودکار به آن نوع متصل می‌شوند.</small></div>
   </div>`;
@@ -933,8 +1308,7 @@ ACTIONS["order-form-edit"] = (el) => {
     submitText: "ذخیره نگاشت فرم",
     async onSubmit(fd, form) {
       const fieldMap = {};
-      const mapKeys = ["name", "phone", "national_id", "address", "latitude", "longitude", "email"];
-      for (const key of mapKeys) {
+      for (const [key] of ORDER_FIELD_MAP_FIELDS) {
         const v = String(fd.get(`fm_${key}`) || "").trim();
         if (v) fieldMap[key] = v;
       }
@@ -944,6 +1318,16 @@ ACTIONS["order-form-edit"] = (el) => {
         isActive: Boolean(form.querySelector("[name=isActive]").checked)
       };
       if (Object.keys(fieldMap).length) payload.fieldMap = fieldMap;
+      const labelInputs = $$('[name^="lbl_"]', form);
+      if (labelInputs.length) {
+        const fieldLabels = {};
+        for (const inp of labelInputs) {
+          const key = inp.name.slice(4);
+          const v = String(inp.value || "").trim();
+          if (v) fieldLabels[key] = v;
+        }
+        payload.fieldLabels = fieldLabels;
+      }
       await PUT(`/api/orders/admin/forms/${formId}`, payload);
       closeModal();
       toast("نگاشت فرم ذخیره شد.");

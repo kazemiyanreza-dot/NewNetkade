@@ -75,6 +75,8 @@ router.get("/api/customers", authRequired, asyncRoute(async (req, res) => {
   const scope = customerScope(req.user, "c");
   const where = [];
   const params = [];
+  // Site customers created from online orders live in a separate section and are hidden here.
+  where.push(req.query.source === "site" ? "c.source = 'site'" : "c.source <> 'site'");
   if (!includeInactive) where.push("c.is_active = 1");
   if (q) {
     where.push("(c.full_name LIKE ? OR c.phone LIKE ? OR c.company_name LIKE ? OR c.representative_name LIKE ? OR c.location LIKE ?)");

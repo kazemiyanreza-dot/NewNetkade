@@ -13,6 +13,16 @@ const { sendSms } = require("../sms");
 const DEFAULT_SETTINGS = {
   unpaidAutoSmsEnabled: true,
   unpaidAutoSmsDelayMinutes: 15,
+  // Master switches for every customer-facing SMS event (the «انجام شد» etc. are always logged in
+  // the order timeline even when their SMS is disabled).
+  smsEvents: {
+    paid: true,
+    done: true,
+    problem: true,
+    refund: true,
+    unpaid_reminder: true,
+    followup_sms: true
+  },
   templates: {
     paid: "نتکده: پرداخت شما برای «{type}» با موفقیت ثبت شد. کد سفارش: {order_code}. کارشناس ما تا {sla} ساعت کاری با شما تماس می‌گیرد. ۰۳۱۳۲۶۴۸۰۰۸",
     done: "نتکده: خدمت «{type}» انجام شد. کد پیگیری: {tracking}. با تشکر از اعتماد شما. ۰۳۱۳۲۶۴۸۰۰۸",
@@ -23,7 +33,8 @@ const DEFAULT_SETTINGS = {
   }
 };
 const TEMPLATE_KEYS = Object.keys(DEFAULT_SETTINGS.templates);
-const FIELD_MAP_KEYS = ["name", "phone", "national_id", "address", "latitude", "longitude", "email"];
+const SMS_EVENT_KEYS = Object.keys(DEFAULT_SETTINGS.smsEvents);
+const FIELD_MAP_KEYS = ["name", "phone", "national_id", "address", "province", "customer_label", "latitude", "longitude", "email"];
 
 /* ------------------------------ small utilities ------------------------------ */
 
@@ -127,9 +138,16 @@ async function getOrdersSettings(db) {
       if (typeof raw.templates[key] === "string" && raw.templates[key].trim()) templates[key] = raw.templates[key].trim().slice(0, 600);
     }
   }
+  const smsEvents = { ...DEFAULT_SETTINGS.smsEvents };
+  if (raw.smsEvents && typeof raw.smsEvents === "object") {
+    for (const key of SMS_EVENT_KEYS) {
+      if (raw.smsEvents[key] !== undefined) smsEvents[key] = Boolean(raw.smsEvents[key]);
+    }
+  }
   return {
     unpaidAutoSmsEnabled: raw.unpaidAutoSmsEnabled === undefined ? DEFAULT_SETTINGS.unpaidAutoSmsEnabled : Boolean(raw.unpaidAutoSmsEnabled),
     unpaidAutoSmsDelayMinutes: Math.min(1440, Math.max(1, Number(raw.unpaidAutoSmsDelayMinutes) || DEFAULT_SETTINGS.unpaidAutoSmsDelayMinutes)),
+    smsEvents,
     templates
   };
 }
@@ -160,12 +178,15 @@ function autoDetectFieldMap(fieldMeta) {
   const map = {};
   map.phone = pick(/موبایل|همراه|mobile|phone/i) || pick(/تلفن تماس|شماره تماس/);
   map.national_id = pick(/کد\s*ملی|national\s*id/i);
+  map.province = pick(/استان|province|state/i);
   map.latitude = pick(/عرض جغرافیایی|latitude|\blat\b/i) || pick(/^.*\.1$/, /^$/);
   map.longitude = pick(/طول جغرافیایی|longitude|\blng\b|\blon\b/i) || pick(/^.*\.2$/, /^$/);
   map.address = pick(/آدرس|نشانی|address/i, /ایمیل|email/i);
   map.email = pick(/ایمیل|email/i);
   map.name = pick(/نام و نام خانوادگی|نام کامل|full\s*name|^نام$/i, /کاربری|username|نام شرکت|نام پدر/i)
     || pick(/^نام/, /کاربری|username|نام شرکت|نام پدر/i);
+  // Customer display label: prefer an explicit family-name field, otherwise fall back to the name field.
+  map.customer_label = pick(/نام خانوادگی|فامیل|last\s*name|family/i) || map.name || "";
   for (const key of Object.keys(map)) if (!map[key]) delete map[key];
   return map;
 }
@@ -182,11 +203,13 @@ function extractCustomer(fields, fieldMap) {
   const phone = normalizePhone(get("phone"));
   const nationalId = toLatinDigits(get("national_id")).replace(/\D+/g, "").slice(0, 10);
   const address = clean(get("address"), 500);
+  const province = clean(get("province"), 60);
+  const customerLabel = clean(get("customer_label"), 190);
   const lat = Number(toLatinDigits(get("latitude")).replace(/[^\d.\-]/g, ""));
   const lng = Number(toLatinDigits(get("longitude")).replace(/[^\d.\-]/g, ""));
   const latitude = Number.isFinite(lat) && Math.abs(lat) <= 90 && get("latitude") !== "" ? Math.round(lat * 1e7) / 1e7 : null;
   const longitude = Number.isFinite(lng) && Math.abs(lng) <= 180 && get("longitude") !== "" ? Math.round(lng * 1e7) / 1e7 : null;
-  return { name, phone, nationalId, address, latitude, longitude };
+  return { name, phone, nationalId, address, province, customerLabel, latitude, longitude };
 }
 
 /* ------------------------------ customers / notifications ------------------------------ */
@@ -196,9 +219,11 @@ async function ensureCustomer(conn, customer, orderId) {
   const phone = normalizePhone(customer.phone || "");
   const nationalId = clean(customer.nationalId, 20);
   const address = clean(customer.address, 500);
+  // Site customers live in their own separate bucket (source='site') and must never be merged
+  // with manually-created accounting/project customers (even if the phone/national id matches).
   if (phone) {
     const [rows] = await conn.execute(
-      "SELECT id, national_id, address FROM customers WHERE phone = ? OR (national_id IS NOT NULL AND national_id <> '' AND national_id = ?) ORDER BY id LIMIT 1",
+      "SELECT id, national_id, address FROM customers WHERE source = 'site' AND (phone = ? OR (national_id IS NOT NULL AND national_id <> '' AND national_id = ?)) ORDER BY id LIMIT 1",
       [phone, nationalId || "__none__"]
     );
     if (rows.length) {
@@ -214,7 +239,7 @@ async function ensureCustomer(conn, customer, orderId) {
   }
   if (!phone && !name) return null;
   const [ins] = await conn.execute(
-    "INSERT INTO customers (customer_type, full_name, phone, national_id, address, notes, created_by) VALUES ('natural', ?, ?, ?, ?, ?, NULL)",
+    "INSERT INTO customers (customer_type, source, full_name, phone, national_id, address, notes, created_by) VALUES ('natural', 'site', ?, ?, ?, ?, ?, NULL)",
     [name || `مشتری سایت ${phone || ""}`.trim(), phone || null, nationalId || null, address || null, `ایجاد خودکار از سفارش سایت #${orderId}`]
   );
   return ins.insertId;
@@ -223,7 +248,11 @@ async function ensureCustomer(conn, customer, orderId) {
 async function queueOrderSms(conn, { order, typeRow, event, settings, createdBy = null, messageOverride = null }) {
   const phone = normalizePhone(order.customer_phone || "");
   if (!phone) return null;
-  const tpl = messageOverride || (settings && settings.templates && settings.templates[event]) || DEFAULT_SETTINGS.templates[event];
+  const evt = clean(event, 60);
+  // Master on/off switch per SMS event (paid is additionally gated per order type).
+  const gates = (settings && settings.smsEvents) || DEFAULT_SETTINGS.smsEvents;
+  if (gates[evt] === false) return null;
+  const tpl = messageOverride || (settings && settings.templates && settings.templates[evt]) || DEFAULT_SETTINGS.templates[evt];
   if (!tpl) return null;
   const message = formatTemplate(tpl, {
     type: (typeRow && typeRow.title) || "سفارش",
@@ -237,16 +266,54 @@ async function queueOrderSms(conn, { order, typeRow, event, settings, createdBy 
   if (!message) return null;
   const [ins] = await conn.execute(
     "INSERT INTO order_notifications (order_id, phone, event, message, status, created_by) VALUES (?, ?, ?, ?, 'queued', ?)",
-    [order.id, phone, clean(event, 60), message, createdBy || null]
+    [order.id, phone, evt, message, createdBy || null]
   );
   return ins.insertId;
 }
 
 /* ------------------------------ WordPress/Gravity Forms ingest ------------------------------ */
 
+/**
+ * Re-derive the customer-facing columns of existing orders of a form from their stored
+ * fields_json using a (possibly changed) field map. Only columns whose mapping key exists
+ * are touched, so partial maps never wipe previously good values.
+ */
+async function resyncFormOrders(conn, formId, fieldMap) {
+  const map = fieldMap && typeof fieldMap === "object" ? fieldMap : {};
+  const active = ["name", "customer_label", "phone", "national_id", "address", "province", "latitude", "longitude"]
+    .filter((key) => map[key]);
+  if (!active.length) return 0;
+  const [rows] = await conn.execute(
+    "SELECT id, fields_json FROM service_orders WHERE external_form_id = ? ORDER BY id DESC LIMIT 5000",
+    [formId]
+  );
+  let updated = 0;
+  for (const row of rows) {
+    const fields = parseJson(row.fields_json, {}) || {};
+    if (!Object.keys(fields).length) continue;
+    const c = extractCustomer(fields, map);
+    const sets = [];
+    const params = [];
+    const push = (col, val) => { sets.push(`${col} = ?`); params.push(val); };
+    if (map.name) push("customer_name", c.name || null);
+    if (map.customer_label) push("customer_label", c.customerLabel || null);
+    if (map.phone) push("customer_phone", c.phone || null);
+    if (map.national_id) push("customer_national_id", c.nationalId || null);
+    if (map.address) push("customer_address", c.address || null);
+    if (map.province) push("province", c.province || null);
+    if (map.latitude) push("latitude", c.latitude);
+    if (map.longitude) push("longitude", c.longitude);
+    if (!sets.length) continue;
+    params.push(row.id);
+    await conn.execute(`UPDATE service_orders SET ${sets.join(", ")} WHERE id = ?`, params);
+    updated += 1;
+  }
+  return updated;
+}
+
 async function loadTypeRow(db, typeId) {
   if (!typeId) return null;
-  const [rows] = await db.execute("SELECT id, title, slug, commission_percent, sla_hours, notify_paid, is_active FROM order_types WHERE id = ? LIMIT 1", [typeId]);
+  const [rows] = await db.execute("SELECT id, title, slug, icon, commission_percent, sla_hours, notify_paid, is_active FROM order_types WHERE id = ? LIMIT 1", [typeId]);
   return rows[0] || null;
 }
 
@@ -288,17 +355,25 @@ async function ingestBridgeItem(item, { via = "push" } = {}) {
     } else {
       let fieldMap = parseJson(formRow.field_map, {}) || {};
       let autoDetected = Number(formRow.auto_detected) === 1;
-      const prevMeta = JSON.stringify(parseJson(formRow.field_meta, []) || []);
       // Never wipe previously learned field metadata/mapping with an event that carries no field info.
       const effectiveMeta = fieldMeta.length ? fieldMeta : (parseJson(formRow.field_meta, []) || []);
       const effectiveMetaJson = JSON.stringify(effectiveMeta);
-      const metaChanged = fieldMeta.length > 0 && prevMeta !== effectiveMetaJson;
-      if (autoDetected && metaChanged) fieldMap = autoDetectFieldMap(fieldMeta);
+      let fieldMapChanged = false;
+      // Auto-detected forms are re-derived on every event so newly supported mapping keys
+      // (province, customer display label) are picked up without any manual edit. Once the
+      // user saves the mapping, auto_detected flips to 0 and the manual map is kept.
+      if (autoDetected) {
+        const derived = autoDetectFieldMap(effectiveMeta);
+        if (JSON.stringify(derived) !== JSON.stringify(fieldMap)) fieldMapChanged = true;
+        fieldMap = derived;
+      }
       await conn.execute(
         `UPDATE order_forms SET form_title = COALESCE(?, form_title), field_map = ?, field_meta = ?, auto_detected = ?, last_received_at = NOW() WHERE id = ?`,
         [formTitle || null, JSON.stringify(fieldMap), effectiveMetaJson, autoDetected ? 1 : 0, formRow.id]
       );
       formRow = { ...formRow, form_title: formTitle || formRow.form_title, field_map: fieldMap, field_meta: effectiveMeta, auto_detected: autoDetected ? 1 : 0 };
+      // Backfill freshly detected fields (e.g. province / customer label) on older orders of this form.
+      if (fieldMapChanged) await resyncFormOrders(conn, formId, fieldMap);
     }
     const fieldMap = parseJson(formRow.field_map, {}) || {};
     const mappedTypeId = Number(formRow.is_active) === 1 && formRow.order_type_id ? Number(formRow.order_type_id) : null;
@@ -315,12 +390,13 @@ async function ingestBridgeItem(item, { via = "push" } = {}) {
       const [ins] = await conn.execute(
         `INSERT INTO service_orders
            (order_type_id, source, source_site, external_key, external_form_id, external_entry_id, form_title, external_status,
-            payment_status, payment_method, transaction_id, amount, currency, customer_name, customer_phone, customer_national_id,
-            customer_address, latitude, longitude, fields_json, field_meta_json, status, followup_status, sla_due_at, source_created_at)
-         VALUES (?, 'wordpress', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            payment_status, payment_method, transaction_id, amount, currency, customer_name, customer_label, customer_phone, customer_national_id,
+            customer_address, province, latitude, longitude, fields_json, field_meta_json, status, followup_status, sla_due_at, source_created_at)
+         VALUES (?, 'wordpress', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [mappedTypeId, site, externalKey, formId, entryId, formTitle || formRow.form_title || null, gatewayStatus || null,
          paid ? "paid" : "unpaid", paymentMethod || null, transactionId || null, amount, currency,
-         customer.name || null, customer.phone || null, customer.nationalId || null, customer.address || null,
+         customer.name || null, customer.customerLabel || null, customer.phone || null, customer.nationalId || null,
+         customer.address || null, customer.province || null,
          customer.latitude, customer.longitude, JSON.stringify(fields), metaJson, status, paid ? "closed" : "pending", slaDue, sourceCreatedAt]
       );
       const orderId = ins.insertId;
@@ -386,15 +462,16 @@ async function ingestBridgeItem(item, { via = "push" } = {}) {
       `UPDATE service_orders SET
          order_type_id = ?, form_title = COALESCE(?, form_title), external_status = ?, payment_status = ?, payment_method = ?,
          transaction_id = ?, amount = ?, currency = ?, customer_id = ?,
-         customer_name = COALESCE(?, customer_name), customer_phone = COALESCE(?, customer_phone),
-         customer_national_id = COALESCE(?, customer_national_id), customer_address = COALESCE(?, customer_address),
+         customer_name = COALESCE(?, customer_name), customer_label = COALESCE(?, customer_label), customer_phone = COALESCE(?, customer_phone),
+         customer_national_id = COALESCE(?, customer_national_id), customer_address = COALESCE(?, customer_address), province = COALESCE(?, province),
          latitude = COALESCE(?, latitude), longitude = COALESCE(?, longitude),
          fields_json = ?, field_meta_json = ?, status = ?, followup_status = ?, sla_due_at = ?,
          source_created_at = COALESCE(?, source_created_at)
        WHERE id = ?`,
       [orderTypeId, formTitle || null, gatewayStatus || existing.external_status || null, paymentStatus, paymentMethodVal || null,
        transaction || null, amountVal, currency, customerId,
-       customerEff.name || null, customerEff.phone || null, customerEff.nationalId || null, customerEff.address || null,
+       customerEff.name || null, customerEff.customerLabel || null, customerEff.phone || null, customerEff.nationalId || null,
+       customerEff.address || null, customerEff.province || null,
        customerEff.latitude, customerEff.longitude, fieldsJson, orderMetaJson, status, followupStatus, slaDueAt,
        sourceCreatedAt, existing.id]
     );
@@ -509,7 +586,7 @@ async function processAutoSms() {
   const pool = getPool();
   if (!pool) return { queued: 0 };
   const settings = await getOrdersSettings(pool);
-  if (!settings.unpaidAutoSmsEnabled) return { queued: 0 };
+  if (!settings.unpaidAutoSmsEnabled || settings.smsEvents.unpaid_reminder === false) return { queued: 0 };
   const delayMinutes = Math.max(1, Math.min(1440, Math.trunc(Number(settings.unpaidAutoSmsDelayMinutes) || 15)));
   const [rows] = await pool.query(
     `SELECT o.id, o.amount, o.customer_name, o.customer_phone, o.order_type_id
@@ -543,9 +620,9 @@ async function processAutoSms() {
 }
 
 module.exports = {
-  DEFAULT_SETTINGS, TEMPLATE_KEYS, FIELD_MAP_KEYS,
+  DEFAULT_SETTINGS, TEMPLATE_KEYS, SMS_EVENT_KEYS, FIELD_MAP_KEYS,
   toTehranMysql, slaDueFrom, normalizePhone, hostOf, faAmount, formatTemplate,
   getSetting, setSetting, getOrdersSettings, logBridge,
   autoDetectFieldMap, extractCustomer, ensureCustomer, queueOrderSms,
-  ingestBridgeItem, kickNotifications, processNotifications, processAutoSms
+  ingestBridgeItem, resyncFormOrders, kickNotifications, processNotifications, processAutoSms
 };

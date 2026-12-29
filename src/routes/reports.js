@@ -19,7 +19,7 @@ router.get("/api/dashboard", authRequired, asyncRoute(async (req, res) => {
   const pScope = projectScope(user, "p");
 
   const [[custRow]] = await pool.query(
-    `SELECT COUNT(*) AS total FROM customers c WHERE c.is_active = 1${cScope.sql}`, cScope.params
+    `SELECT COUNT(*) AS total FROM customers c WHERE c.is_active = 1 AND c.source <> 'site'${cScope.sql}`, cScope.params
   );
   const [[projRow]] = await pool.query(
     `SELECT COUNT(*) AS total,
@@ -201,7 +201,7 @@ router.get("/api/reports/summary", authRequired, requirePerm("reports.view"), as
     `SELECT c.id, c.full_name, c.phone,
        COALESCE((SELECT SUM(i.total) FROM invoices i WHERE i.customer_id = c.id AND i.doc_type = 'sales' AND i.status = 'issued'), 0) AS invoiced,
        COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.customer_id = c.id AND pay.direction = 'in' AND ${VALID_PAYMENT_IN}), 0) AS received
-     FROM customers c WHERE c.is_active = 1 HAVING invoiced <> received ORDER BY (invoiced - received) DESC LIMIT 100`
+     FROM customers c WHERE c.is_active = 1 AND c.source <> 'site' HAVING invoiced <> received ORDER BY (invoiced - received) DESC LIMIT 100`
   );
   const customerRows = customers.map((c) => ({ ...c, invoiced: Number(c.invoiced || 0), received: Number(c.received || 0), balance: Number(c.invoiced || 0) - Number(c.received || 0) }));
 
