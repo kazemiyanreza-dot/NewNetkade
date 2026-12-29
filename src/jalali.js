@@ -104,6 +104,13 @@ function faDigits(value) {
   return String(value ?? "").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
 }
 
+/** Convert Persian / Arabic digits to Latin digits (for parsing user input and site payloads) */
+function toLatinDigits(value) {
+  return String(value ?? "")
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+}
+
 /** ISO date -> "۱۴۰۵/۱۰/۰۴" (Jalali with Persian digits) */
 function jalaliLabel(iso) {
   const j = isoToJalali(iso);
@@ -143,6 +150,6 @@ function jalaliMonthLabel(ym) {
 }
 
 module.exports = {
-  J_MONTHS, isLeapJalali, jalaliMonthLength, isoToJalali, jalaliToIso, faDigits,
+  J_MONTHS, isLeapJalali, jalaliMonthLength, isoToJalali, jalaliToIso, faDigits, toLatinDigits,
   jalaliLabel, jalaliDateTimeLabel, lastJalaliMonths, jalaliMonthLabel
 };

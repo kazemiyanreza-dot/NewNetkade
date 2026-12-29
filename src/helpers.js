@@ -121,6 +121,17 @@ async function addTaskHistory(db, taskId, userId, eventType, { fromStatus = null
   }
 }
 
+async function addOrderHistory(db, orderId, userId, eventType, { fromStatus = null, toStatus = null, comment = null, meta = null } = {}) {
+  try {
+    await db.execute(
+      "INSERT INTO order_history (order_id, user_id, event_type, from_status, to_status, comment, meta) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [orderId, userId || null, clean(eventType, 60), fromStatus || null, toStatus || null, comment ? clean(comment, 1000) : null, meta ? JSON.stringify(meta) : null]
+    );
+  } catch (error) {
+    console.error("order history failed:", error.message);
+  }
+}
+
 function normalizeIds(value) {
   if (!value) return [];
   const arr = Array.isArray(value) ? value : [value];
@@ -131,5 +142,5 @@ module.exports = {
   asyncRoute, clean, HttpError, badRequest, notFound, forbidden,
   money, quantity, positiveInt, optionalInt,
   parseDate, optionalDate, isValidDateString, tehranToday, monthRange,
-  boolInt, parseJson, audit, addProjectHistory, addTaskHistory, normalizeIds
+  boolInt, parseJson, audit, addProjectHistory, addTaskHistory, addOrderHistory, normalizeIds
 };

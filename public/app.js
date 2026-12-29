@@ -192,6 +192,8 @@ const state = {
   projectDetail: null,
   projTab: "overview",
   taskFilters: { scope: "inbox", status: "" },
+  ordersTab: "queue",
+  orderFilters: { q: "", typeId: "", status: "", unmapped: false, month: "" },
   financeTab: "proformas",
   paymentFilters: { direction: "", categoryId: "", accountId: "", from: "", to: "" },
   personsRoleFilter: "",
@@ -235,7 +237,7 @@ ACTIONS["export-excel"] = (el) => {
   return exportExcel(el.dataset.type, params);
 };
 const PAGE_TITLES = {
-  dashboard: "داشبورد", inbox: "کارتابل", customers: "مشتریان", projects: "پروژه‌ها",
+  dashboard: "داشبورد", inbox: "کارتابل", orders: "سفارش‌های سایت", customers: "مشتریان", projects: "پروژه‌ها",
   finance: "امور مالی", inventory: "انبار و کالا", users: "کاربران و مجوزها", reports: "گزارش‌ها"
 };
 
@@ -461,6 +463,7 @@ function bindShell() {
     try { await POST("/api/auth/logout"); } catch (_) { /* ignore */ }
     state.user = null; state.projectView = null; state.projectDetail = null; clearLookups();
     state.page = "dashboard"; state.financeTab = "proformas"; state.taskFilters = { scope: "inbox", status: "" };
+    state.ordersTab = "queue"; state.orderFilters = { q: "", typeId: "", status: "", unmapped: false, month: "" };
     showLogin();
   });
   $("#menuBtn").addEventListener("click", () => $("#sidebar").classList.toggle("open"));

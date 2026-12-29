@@ -21,6 +21,16 @@ function initPool() {
     multipleStatements: true,
     dateStrings: true
   });
+  // Make every pooled connection use Tehran time so NOW()/CURRENT_TIMESTAMP, TIMESTAMP
+  // conversions and DATETIME comparisons (SLA, follow-ups, reports) are all consistent.
+  const core = pool.pool || pool;
+  if (core && typeof core.on === "function") {
+    core.on("connection", (connection) => {
+      connection.query("SET time_zone = '+03:30'", (err) => {
+        if (err) console.error("Setting session time zone failed:", err.message);
+      });
+    });
+  }
   return pool;
 }
 

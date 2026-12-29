@@ -11,6 +11,7 @@ const { initPool, getPool } = require("./src/db");
 const { runMigrations } = require("./src/migrate");
 const { loadUser } = require("./src/access");
 const { clean } = require("./src/helpers");
+const { startScheduler } = require("./src/scheduler");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -21,7 +22,14 @@ let migrationError = null;
 
 app.set("trust proxy", 1);
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "12mb" }));
+// Keep the exact raw body for HMAC verification of the WordPress bridge webhook.
+app.use(express.json({
+  limit: "12mb",
+  verify: (req, res, buf) => {
+    const url = String(req.originalUrl || req.url || "");
+    if (url.startsWith("/api/bridge/")) req.rawBody = Buffer.from(buf).toString("utf8");
+  }
+}));
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 
 if (pool) {
@@ -68,6 +76,8 @@ app.get("/api/health", (req, res) => res.json({
 }));
 
 // Route modules
+app.use(require("./src/routes/bridge"));
+app.use(require("./src/routes/orders"));
 app.use(require("./src/routes/auth"));
 app.use(require("./src/routes/users"));
 app.use(require("./src/routes/tags"));
@@ -121,26 +131,39 @@ async function bootstrapAdmin() {
   }
 }
 
-app.listen(PORT, "0.0.0.0", async () => {
-  console.log(`Netkade is listening on port ${PORT}`);
-  if (pool) {
+async function initializeDatabase() {
+  if (!pool) return;
+  let attempt = 0;
+  for (;;) {
+    attempt += 1;
     try {
       await pool.query("SELECT 1");
-      try {
-        const ran = await runMigrations(pool);
-        migrationsReady = true;
-        if (ran.length) console.log("Database migrations applied:", ran.join(", "));
-      } catch (error) {
-        migrationError = error;
-        console.error("Database migration failed:", error.message);
-      }
-      await bootstrapAdmin();
-      console.log("Database connection is ready.");
+      const ran = await runMigrations(pool);
+      if (ran.length) console.log("Database migrations applied:", ran.join(", "));
+      migrationsReady = true;
+      migrationError = null;
+      break;
     } catch (error) {
       migrationError = error;
-      console.error("Database initialization failed:", error.message);
+      console.error(`Database initialization failed (attempt ${attempt}), retrying in 10s:`, error.message);
+      await new Promise((resolve) => setTimeout(resolve, 10000));
     }
-  } else {
-    console.warn("Database is not configured. Add DB_HOST, DB_NAME and DB_USER.");
   }
+  try {
+    await bootstrapAdmin();
+  } catch (error) {
+    console.error("Admin bootstrap failed:", error.message);
+  }
+  console.log("Database connection is ready.");
+  try {
+    startScheduler();
+  } catch (error) {
+    console.error("Scheduler start failed:", error.message);
+  }
+}
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Netkade is listening on port ${PORT}`);
+  if (pool) initializeDatabase();
+  else console.warn("Database is not configured. Add DB_HOST, DB_NAME and DB_USER.");
 });
