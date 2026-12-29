@@ -51,7 +51,8 @@ router.get("/api/map/tile/:z/:x/:y", authRequired, asyncRoute(async (req, res) =
     if (!upstream.ok) return res.status(upstream.status === 404 ? 404 : 502).end();
     const buf = Buffer.from(await upstream.arrayBuffer());
     if (!buf.length) return res.status(502).end();
-    res.set("Content-Type", upstream.headers.get("content-type") || "image/png");
+    const upstreamType = String(upstream.headers.get("content-type") || "");
+    res.set("Content-Type", upstreamType.indexOf("image/") === 0 ? upstreamType : "image/png");
     res.set("Cache-Control", "public, max-age=604800");
     res.end(buf);
   } catch (_) {
