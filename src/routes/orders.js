@@ -8,7 +8,7 @@ const { authRequired, requirePerm, requireAnyPerm, can, canAny } = require("../a
 const { isoToJalali, jalaliToIso, jalaliMonthLength, lastJalaliMonths, jalaliMonthLabel } = require("../jalali");
 const {
   getOrdersSettings, setSetting, getSetting, queueOrderSms, kickNotifications, slaDueFrom,
-  FIELD_MAP_KEYS, TEMPLATE_KEYS, SMS_EVENT_KEYS, resyncFormOrders
+  FIELD_MAP_KEYS, TEMPLATE_KEYS, SMS_EVENT_KEYS, resyncFormOrders, ingestBridgeItem
 } = require("../orders/service");
 const { pullFromWordpress, pingWordpress, bridgeConfig, wpRequest, fetchFormEntries } = require("../bridge/wp");
 const { isSmsConfigured, DEFAULT_LINE } = require("../sms");
