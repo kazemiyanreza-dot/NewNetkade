@@ -78,6 +78,8 @@ app.get("/api/health", (req, res) => res.json({
 // Route modules
 app.use(require("./src/routes/bridge"));
 app.use(require("./src/routes/orders"));
+app.use(require("./src/routes/attachments"));
+app.use(require("./src/routes/contractors"));
 app.use(require("./src/routes/auth"));
 app.use(require("./src/routes/users"));
 app.use(require("./src/routes/tags"));

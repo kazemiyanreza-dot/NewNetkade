@@ -193,7 +193,8 @@ const state = {
   projTab: "overview",
   taskFilters: { scope: "inbox", status: "" },
   ordersTab: "queue",
-  orderFilters: { q: "", typeId: "", status: "", unmapped: false, month: "", mapFrom: "", mapTo: "", finFrom: "", finTo: "", custQ: "" },
+  contractorTab: "contractors",
+  orderFilters: { q: "", typeId: "", status: "", unmapped: false, month: "", mapFrom: "", mapTo: "", finFrom: "", finTo: "", custQ: "", from: "", to: "", page: 1, perPage: 20 },
   financeTab: "proformas",
   paymentFilters: { direction: "", categoryId: "", accountId: "", from: "", to: "" },
   personsRoleFilter: "",
@@ -217,7 +218,7 @@ const LABELS = {
   personType: { natural: "حقیقی", legal: "حقوقی" },
   movement: { in: "ورود", out: "خروج (فروش)", adjustment: "اصلاح موجودی" },
   role: { admin: "مدیر سیستم", manager: "مدیر", accountant: "حسابدار", operator: "اپراتور", viewer: "فقط مشاهده" },
-  section: { customers: "مشتریان", projects: "پروژه‌ها", finance: "مالی", inventory: "انبار", tasks: "کارتابل", reports: "گزارش‌ها", users: "کاربران", persons: "اشخاص", tags: "برچسب‌ها" },
+  section: { customers: "مشتریان", projects: "پروژه‌ها", finance: "مالی", inventory: "انبار", tasks: "کارتابل", reports: "گزارش‌ها", users: "کاربران", persons: "اشخاص", tags: "برچسب‌ها", contractors: "پیمانکاران و تأمین‌کنندگان" },
   taskEvent: { created: "ایجاد وظیفه", viewed: "مشاهده وظیفه", status_changed: "تغییر وضعیت", reviewed: "تأیید بازبین", reopened: "بازگشت برای اصلاح" },
   projectEvent: {
     created: "ایجاد پروژه", updated: "ویرایش پروژه", status_changed: "تغییر وضعیت", customer_added: "افزودن مشتری",
@@ -238,7 +239,8 @@ ACTIONS["export-excel"] = (el) => {
 };
 const PAGE_TITLES = {
   dashboard: "داشبورد", inbox: "کارتابل", orders: "سفارش‌های سایت", customers: "مشتریان", projects: "پروژه‌ها",
-  finance: "امور مالی", inventory: "انبار و کالا", users: "کاربران و مجوزها", reports: "گزارش‌ها"
+  finance: "امور مالی", inventory: "انبار و کالا", users: "کاربران و مجوزها", reports: "گزارش‌ها",
+  contractors: "پیمانکاران و تأمین‌کنندگان", "contractor-portal": "پنل پیمانکار"
 };
 
 /* ------------------------------- auth / api ------------------------------- */
@@ -463,7 +465,7 @@ function bindShell() {
     try { await POST("/api/auth/logout"); } catch (_) { /* ignore */ }
     state.user = null; state.projectView = null; state.projectDetail = null; clearLookups();
     state.page = "dashboard"; state.financeTab = "proformas"; state.taskFilters = { scope: "inbox", status: "" };
-    state.ordersTab = "queue"; state.orderFilters = { q: "", typeId: "", status: "", unmapped: false, month: "", mapFrom: "", mapTo: "", finFrom: "", finTo: "", custQ: "" };
+    state.ordersTab = "queue"; state.orderFilters = { q: "", typeId: "", status: "", unmapped: false, month: "", mapFrom: "", mapTo: "", finFrom: "", finTo: "", custQ: "", from: "", to: "", page: 1, perPage: 20 };
     showLogin();
   });
   $("#menuBtn").addEventListener("click", () => $("#sidebar").classList.toggle("open"));

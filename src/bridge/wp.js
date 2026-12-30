@@ -128,4 +128,21 @@ async function pullFromWordpress({ maxPages = 25, batchSize = 25 } = {}) {
   }
 }
 
-module.exports = { bridgeConfig, signPayload, wpRequest, pingWordpress, pullFromWordpress };
+/**
+ * Page through the historical Gravity Forms entries of one form via the bridge's read-only
+ * `/entries` route. `after`/`before` are site-local YYYY-MM-DD bounds (optional).
+ */
+async function fetchFormEntries({ formId, page = 1, perPage = 25, after = "", before = "" } = {}) {
+  const qs = [`form_id=${Number(formId)}`, `page=${Number(page)}`, `per_page=${Number(perPage)}`];
+  if (after) qs.push(`after=${after}`);
+  if (before) qs.push(`before=${before}`);
+  const data = await wpRequest("GET", `/entries?${qs.join("&")}`);
+  return {
+    items: Array.isArray(data.items) ? data.items : [],
+    total: Number(data.total || 0),
+    page: Number(data.page || page),
+    perPage: Number(data.per_page || perPage)
+  };
+}
+
+module.exports = { bridgeConfig, signPayload, wpRequest, pingWordpress, pullFromWordpress, fetchFormEntries };

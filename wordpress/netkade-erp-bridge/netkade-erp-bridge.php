@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Netkade ERP Bridge
  * Description: پل سبک و بدون بار اضافه برای ارسال سفارش‌های گرویتی‌فرم (Gravity Forms) به ERP نتکده. ارسال وب‌هوک امضاشده (HMAC) پس از ثبت فرم و پرداخت موفق، همگام‌سازی درخواستی (Pull) با تأیید (Ack)، تلاش مجدد با WP-Cron و پاک‌سازی خودکار اطلاعات شخصی پس از مهلت تعیین‌شده و پس از تأیید ERP.
- * Version: 1.0.1
+ * Version: 1.0.2
  * Author: Netkade
  * Text Domain: netkade-erp-bridge
  * Requires PHP: 8.0
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class NK_ERP_Bridge {
 
-	const VERSION        = '1.0.1';
+	const VERSION        = '1.0.2';
 	const OPTION         = 'nk_erp_bridge_settings';
 	const STATUS_OPTION  = 'nk_erp_bridge_status';
 	const DB_VERSION     = 'nk_erp_bridge_db_version';
@@ -806,6 +806,87 @@ final class NK_ERP_Bridge {
 				'methods'             => 'POST',
 				'callback'            => array( __CLASS__, 'rest_ack' ),
 				'permission_callback' => array( __CLASS__, 'verify_request' ),
+			)
+		);
+		// Historical Gravity Forms entries (for the ERP «import from a date» tool). Read-only.
+		register_rest_route(
+			'netkade-erp/v1',
+			'/entries',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'rest_entries' ),
+				'permission_callback' => array( __CLASS__, 'verify_request' ),
+			)
+		);
+	}
+
+	/**
+	 * Page through the historical entries of one Gravity Forms form (oldest first).
+	 * Query: form_id (required), page (1-based), per_page (<=50), after/before (Y-m-d, site timezone).
+	 * Returns items in the exact shape the live push uses, so the ERP ingests them unchanged.
+	 */
+	public static function rest_entries( $request ) {
+		self::maybe_ensure_table();
+		if ( ! class_exists( 'GFAPI' ) ) {
+			return new WP_Error( 'nk_erp_no_gf', 'افزونه Gravity Forms فعال نیست.', array( 'status' => 501 ) );
+		}
+		$form_id = (int) $request->get_param( 'form_id' );
+		if ( $form_id <= 0 ) {
+			return new WP_Error( 'nk_erp_bad_form', 'شناسه فرم نامعتبر است.', array( 'status' => 400 ) );
+		}
+		$page = (int) $request->get_param( 'page' );
+		if ( $page < 1 ) {
+			$page = 1;
+		}
+		$per_page = (int) $request->get_param( 'per_page' );
+		if ( $per_page < 1 || $per_page > 50 ) {
+			$per_page = 25;
+		}
+		$after  = trim( (string) $request->get_param( 'after' ) );
+		$before = trim( (string) $request->get_param( 'before' ) );
+
+		$form = GFAPI::get_form( $form_id );
+		if ( ! $form ) {
+			return new WP_Error( 'nk_erp_no_form', 'فرم پیدا نشد.', array( 'status' => 404 ) );
+		}
+		$search = array(
+			'status'  => 'active',
+			'sorting' => array(
+				'key'        => 'date_created',
+				'direction'  => 'ASC',
+				'is_numeric' => false,
+			),
+		);
+		if ( '' !== $after && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $after ) ) {
+			$search['start_date'] = $after . ' 00:00:00';
+		}
+		if ( '' !== $before && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $before ) ) {
+			$search['end_date'] = $before . ' 23:59:59';
+		}
+		$total   = (int) GFAPI::count_entries( $form_id, $search );
+		$entries = GFAPI::get_entries(
+			$form_id,
+			$search,
+			array(
+				'offset'    => ( $page - 1 ) * $per_page,
+				'page_size' => $per_page,
+			)
+		);
+		if ( ! is_array( $entries ) ) {
+			$entries = array();
+		}
+		$items = array();
+		foreach ( $entries as $entry ) {
+			$items[] = self::build_item( $form, $entry, 'import', array() );
+		}
+		return rest_ensure_response(
+			array(
+				'ok'       => true,
+				'form_id'  => $form_id,
+				'page'     => $page,
+				'per_page' => $per_page,
+				'total'    => $total,
+				'items'    => $items,
 			)
 		);
 	}

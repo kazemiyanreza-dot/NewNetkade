@@ -89,6 +89,70 @@ const ORDER_SMS_EVENT_META = [
 let ordersAdminCache = null;
 let ordersAutoTimer = null;
 
+/* --- attachment helpers (client-side compression to keep every file <= 2MB) --- */
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ""));
+    r.onerror = () => reject(new Error("خواندن فایل ناموفق بود."));
+    r.readAsDataURL(file);
+  });
+}
+async function compressImageFile(file) {
+  const dataUrl = await readFileAsDataUrl(file);
+  const img = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error("تصویر نامعتبر است."));
+    im.src = dataUrl;
+  });
+  const maxDim = 1600;
+  let { width, height } = img;
+  if (width > maxDim || height > maxDim) {
+    const scale = Math.min(maxDim / width, maxDim / height);
+    width = Math.round(width * scale); height = Math.round(height * scale);
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = height;
+  canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+function stripDataUrl(dataUrl) {
+  const i = dataUrl.indexOf(",");
+  return i >= 0 ? dataUrl.slice(i + 1) : dataUrl;
+}
+async function prepareAttachments(fileList, max = 3) {
+  const files = Array.from(fileList || []).slice(0, max);
+  const out = [];
+  for (const f of files) {
+    const mime = String(f.type || "").toLowerCase();
+    const isImage = /^image\/(jpeg|png|webp)$/.test(mime) || /\.(jpe?g|png|webp)$/i.test(f.name);
+    const isPdf = mime === "application/pdf" || /\.pdf$/i.test(f.name);
+    if (!isImage && !isPdf) throw new Error(`فقط فایل تصویری (JPG/PNG/WEBP) یا PDF مجاز است: ${f.name}`);
+    if (isPdf) {
+      if (f.size > 2 * 1024 * 1024) throw new Error(`حجم PDF «${f.name}» بیش از ۲ مگابایت است.`);
+      const d = await readFileAsDataUrl(f);
+      out.push({ name: f.name, mime: "application/pdf", data: stripDataUrl(d) });
+      continue;
+    }
+    let dataUrl = f.size > 1.6 * 1024 * 1024 ? await compressImageFile(f) : await readFileAsDataUrl(f);
+    if (dataUrl.length * 0.75 > 2 * 1024 * 1024) {
+      dataUrl = await compressImageFile(f);
+      if (dataUrl.length * 0.75 > 2 * 1024 * 1024) throw new Error(`حجم تصویر «${f.name}» بیش از ۲ مگابایت است.`);
+    }
+    const fm = dataUrl.startsWith("data:image/png") ? "image/png" : dataUrl.startsWith("data:image/webp") ? "image/webp" : "image/jpeg";
+    out.push({ name: f.name, mime: fm, data: stripDataUrl(dataUrl) });
+  }
+  return out;
+}
+function attachmentsPanelHtml(title, hint) {
+  return `<div class="panel" style="padding:14px;box-shadow:none;margin-bottom:14px">
+    <div class="panel-head"><h4>${esc(title)}</h4><span>${esc(hint)}</span></div>
+    <label class="field">پیوست فایل (حداکثر ۳ فایل، هرکدام تا ۲ مگابایت — تصویر یا PDF)
+      <input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
+  </div>`;
+}
+
 function orderTabAllowed(tab) {
   if (!state.user) return false;
   if (tab === "finance") return canAny(["orders.finance", "orders.admin"]);
@@ -183,20 +247,32 @@ function numberOrNull(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-function ordersListHtml(tab, summary) {
+function listParams(scope) {
   const f = state.orderFilters;
-  const unmappedMode = tab === "all" && Boolean(f.unmapped);
-  const scope = unmappedMode ? "unmapped" : tab;
   const params = new URLSearchParams({ scope });
   if (f.typeId) params.set("typeId", f.typeId);
   if (f.status) params.set("status", f.status);
   if (f.q) params.set("q", f.q);
+  if (f.from) params.set("from", f.from);
+  if (f.to) params.set("to", f.to);
+  params.set("page", String(f.page || 1));
+  params.set("perPage", String(f.perPage || 20));
+  return params;
+}
+
+function ordersListHtml(tab, summary) {
+  const f = state.orderFilters;
+  const unmappedMode = tab === "all" && Boolean(f.unmapped);
+  const scope = unmappedMode ? "unmapped" : tab;
+  const params = listParams(scope);
   const types = (summary && Array.isArray(summary.types)) ? summary.types : [];
 
-  const toolbar = `<form class="toolbar" id="orderFilterForm">
+  const toolbar = `<form class="toolbar" id="orderFilterForm" style="flex-wrap:wrap;align-items:flex-end;gap:10px">
     <input type="text" name="q" placeholder="جستجو: نام، موبایل، کد پیگیری، تراکنش، شماره سفارش" value="${esc(f.q || "")}" style="flex:1;min-width:220px">
     <select name="typeId">${optionsFrom(types, "id", "title", f.typeId, "همه انواع")}</select>
     <select name="status">${opt("", "همه وضعیت‌ها", f.status)}${Object.entries(ORDER_STATUS).map(([k, v]) => opt(k, v, f.status)).join("")}</select>
+    <label class="field">از تاریخ (اختیاری)${mapDateInput("orderFrom", f.from)}</label>
+    <label class="field">تا تاریخ (اختیاری)${mapDateInput("orderTo", f.to)}</label>
     <button type="submit" class="btn primary">فیلتر</button>
     <button type="button" class="btn ghost" data-action="orders-clear-filters">پاک کردن فیلترها</button>
   </form>`;
@@ -221,6 +297,9 @@ function ordersListHtml(tab, summary) {
       state.orderFilters.q = String(fd.get("q") || "").trim();
       state.orderFilters.typeId = String(fd.get("typeId") || "");
       state.orderFilters.status = String(fd.get("status") || "");
+      state.orderFilters.from = parseJalaliInput($("#orderFrom") ? $("#orderFrom").value : "") || "";
+      state.orderFilters.to = parseJalaliInput($("#orderTo") ? $("#orderTo").value : "") || "";
+      state.orderFilters.page = 1;
       renderPage();
     });
   }, 0);
@@ -235,9 +314,9 @@ function ordersListLoader(scope, params, tab, unmappedMode, summary) {
     const wrap = $("#ordersListWrap");
     if (!wrap) return;
     try {
-      const rows = await GET(`/api/orders?${params.toString()}`);
+      const data = await GET(`/api/orders?${params.toString()}`);
       if (!$("#ordersListWrap")) return;
-      wrap.innerHTML = ordersTableHtml(tab, rows, summary);
+      wrap.innerHTML = ordersTableHtml(tab, data, summary);
     } catch (e) {
       wrap.innerHTML = `<div class="panel"><div class="alert bad">${esc(e.message || "خطا در دریافت سفارش‌ها")}</div></div>`;
     }
@@ -258,7 +337,30 @@ function scheduleOrdersAutoRefresh(tab) {
   }, 60000);
 }
 
-function ordersTableHtml(tab, rows, summary) {
+function ordersPagerHtml(data) {  const page = Number(data.page || 1);
+  const pageCount = Number(data.pageCount || 1);
+  const total = Number(data.total || 0);
+  const perPage = Number(data.perPage || 20);
+  const perPageSel = `<select data-change="orders-perpage">${[20, 50, 100].map((n) => opt(n, `${faDigits(n)} در صفحه`, perPage)).join("")}</select>`;
+  const btn = (target, label, disabled) => `<button type="button" class="btn sm ghost" data-action="orders-page" data-page="${target}" ${disabled ? "disabled" : ""}>${label}</button>`;
+  const nums = [];
+  const start = Math.max(1, page - 2);
+  const end = Math.min(pageCount, start + 4);
+  for (let i = start; i <= end; i += 1) nums.push(i === page ? `<span class="pill info">${faDigits(i)}</span>` : btn(i, faDigits(i), false));
+  return `<div class="toolbar" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px">
+    <span class="muted">مجموع ${faDigits(total)} مورد — صفحه ${faDigits(page)} از ${faDigits(pageCount)}</span>
+    <span style="display:flex;gap:6px;align-items:center">
+      ${btn(1, "« اول", page <= 1)}${btn(page - 1, "‹ قبلی", page <= 1)}
+      ${nums.join("")}
+      ${btn(page + 1, "بعدی ›", page >= pageCount)}${btn(pageCount, "آخر »", page >= pageCount)}
+    </span>
+    <span class="muted">${perPageSel}</span>
+  </div>`;
+}
+
+function ordersTableHtml(tab, payload, summary) {
+  const rows = Array.isArray(payload) ? payload : (payload.rows || []);
+  const pager = Array.isArray(payload) ? "" : ordersPagerHtml(payload);
   const canClaim = canAny(["orders.manage", "orders.admin"]);
   let head = "";
   let cellFn = null;
@@ -292,7 +394,7 @@ function ordersTableHtml(tab, rows, summary) {
   } else if (tab === "finance") {
     head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>مبلغ سفارش</th><th>مبلغ استرداد</th><th>وضعیت</th><th>درخواست‌کننده</th><th>تاریخ درخواست</th><th>عملیات</th></tr>`;
     emptyText = "درخواست استرداد یا سفارش مشکل‌داری وجود ندارد.";
-    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${amountTd(r)}<td>${r.refund_amount !== null && r.refund_amount !== undefined ? money(r.refund_amount) : "—"}</td><td>${orderStatusPill(r.status)}</td><td>${esc(r.claimed_by_name || "—")}</td><td>${r.refund_requested_at ? faDateTime(r.refund_requested_at) : "—"}</td><td>${viewBtn(r, "بررسی استرداد")}</td>`;
+    cellFn = (r) => `${idCell(r)}${typeTd(r)}${custTd(r)}${amountTd(r)}<td>${r.refund_amount !== null && r.refund_amount !== undefined ? money(r.refund_amount) : "—"}</td><td>${orderStatusPill(r.status)}</td><td>${esc(r.refund_requested_by_name || r.claimed_by_name || "—")}</td><td>${r.refund_requested_at ? faDateTime(r.refund_requested_at) : "—"}</td><td>${viewBtn(r, "بررسی استرداد")}</td>`;
   } else {
     head = `<tr><th>کد</th><th>نوع سفارش</th><th>مشتری</th><th>استان</th><th>مبلغ</th><th>پرداخت</th><th>وضعیت</th><th>کارشناس</th><th>زمان ثبت</th><th>عملیات</th></tr>`;
     emptyText = "سفارشی یافت نشد.";
@@ -302,7 +404,7 @@ function ordersTableHtml(tab, rows, summary) {
   let body = "";
   if (!rows.length) body = emptyRow(9, emptyText);
   else for (const r of rows) body += `<tr class="clickable" data-action="open-order" data-id="${r.id}">${cellFn(r)}</tr>`;
-  return `<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead>${head}</thead><tbody>${body}</tbody></table></div></div>`;
+  return `<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead>${head}</thead><tbody>${body}</tbody></table></div></div>${pager}`;
 }
 
 /* ------------------------------ tab actions ------------------------------ */
@@ -312,6 +414,7 @@ ACTIONS["orders-tab"] = (el) => {
   if (!orderTabAllowed(tab)) return;
   if (state.ordersTab !== tab) {
     state.orderFilters.status = "";
+    state.orderFilters.page = 1;
     if (tab !== "all") state.orderFilters.unmapped = false;
   }
   state.ordersTab = tab;
@@ -322,7 +425,21 @@ ACTIONS["orders-clear-filters"] = () => {
   state.orderFilters.q = "";
   state.orderFilters.typeId = "";
   state.orderFilters.status = "";
+  state.orderFilters.from = "";
+  state.orderFilters.to = "";
+  state.orderFilters.page = 1;
   state.orderFilters.unmapped = false;
+  renderPage();
+};
+ACTIONS["orders-page"] = (el) => {
+  const p = Number(el.dataset.page);
+  if (!Number.isFinite(p) || p < 1) return;
+  state.orderFilters.page = p;
+  renderPage();
+};
+ACTIONS["orders-perpage"] = (el) => {
+  state.orderFilters.perPage = [20, 50, 100].includes(Number(el.value)) ? Number(el.value) : 20;
+  state.orderFilters.page = 1;
   renderPage();
 };
 ACTIONS["orders-show-unmapped"] = () => {
@@ -560,6 +677,11 @@ async function openOrderDetail(id) {
   const hasGeo = o.latitude !== null && o.latitude !== undefined && o.longitude !== null && o.longitude !== undefined;
   const locationPanel = hasGeo ? `<div class="panel-head"><h4>موقعیت مکانی روی نقشه</h4><span dir="ltr">${esc(String(o.latitude))}, ${esc(String(o.longitude))}</span></div>
     <div id="orderDetailMap" class="map-picker" style="margin-bottom:14px"></div>` : "";
+  const attKindLabel = (k) => (k === "refund_receipt" ? "فیش استرداد" : k === "refund_request" ? "مدرک درخواست استرداد" : "پیوست");
+  const attsList = (data.attachments || []).map((at) => `<div class="list-line"><span><a href="/api/attachments/${at.id}" target="_blank" rel="noopener">${esc(at.filename)}</a> <small class="muted">${pill(attKindLabel(at.kind), "info")} • ${faDigits(Math.ceil(Number(at.size_bytes || 0) / 1024))} کیلوبایت</small></span><small class="muted">${esc(at.created_by_name || "")} • ${faDateTime(at.created_at)}</small></div>`).join("");
+  const attachmentsPanel = (data.attachments && data.attachments.length)
+    ? `<div class="panel-head"><h4>پیوست‌های سفارش</h4><span>${faDigits(data.attachments.length)} فایل</span></div>
+       <div class="panel" style="padding:8px 14px;box-shadow:none;margin-bottom:14px">${attsList}</div>` : "";
 
   /* --- action panels --- */
   const sections = [];
@@ -631,6 +753,7 @@ async function openOrderDetail(id) {
       <div class="form-grid">
         <label class="field">مبلغ استرداد (تومان) *<input name="refundRequestAmount" type="number" min="1" max="${esc(String(Number(o.amount)))}" step="1" value="${esc(String(Number(o.amount)))}"></label>
         <label class="field wide">دلیل درخواست استرداد *<textarea name="refundRequestNote" maxlength="1000"></textarea></label>
+        <label class="field wide">پیوست اختیاری (مدرک/تصویر مرتبط — حداکثر ۳ فایل تا ۲ مگابایت)<input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
       </div>
       <div class="dialog-actions" style="justify-content:flex-start;margin-top:12px"><button type="button" class="btn warn" data-oact="request-refund">ارسال درخواست استرداد</button></div>
     </div>`);
@@ -640,14 +763,22 @@ async function openOrderDetail(id) {
       <div class="panel-head"><h4>تصمیم استرداد وجه</h4><span>مبلغ درخواستی: ${money(o.refund_amount || 0)}</span></div>
       ${o.refund_note ? `<div class="alert info">دلیل کارشناس (${esc(o.refund_requested_by_name || "—")}): ${esc(o.refund_note)}</div>` : ""}
       <div class="form-grid">
-        <label class="field">روش پرداخت استرداد<select name="refundMethod">${ORDER_PAYMENT_METHODS.map(([k, v]) => opt(k, v, "cash")).join("")}</select></label>
+        <label class="field">روش پرداخت استرداد<select name="refundMethod">${ORDER_PAYMENT_METHODS.map(([k, v]) => opt(k, v, "card_to_card")).join("")}</select></label>
         <label class="field wide">توضیح تصمیم (برای رد درخواست الزامی است)<textarea name="refundDecisionNote" maxlength="1000"></textarea></label>
+        <label class="field wide">تصویر فیش کارت‌به‌کارت (پیوست اختیاری — حداکثر ۳ فایل تا ۲ مگابایت)<input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
       </div>
       <div class="dialog-actions" style="justify-content:flex-start;margin-top:12px">
-        <button type="button" class="btn primary" data-decision="approve">تأیید و ثبت پرداخت استرداد</button>
+        <button type="button" class="btn primary" data-decision="approve">انجام شد (ثبت پرداخت استرداد)</button>
         <button type="button" class="btn danger" data-decision="reject">رد درخواست استرداد</button>
       </div>
-      <small class="muted">با تأیید، خروجی وجه در دفتر مالی مستقل سرویس سایت ثبت می‌شود (جدا از امور مالی پروژه‌های فیبر) و پورسانت سفارش صفر می‌شود.</small>
+      <small class="muted">با تأیید، خروجی وجه در دفتر مالی مستقل سرویس سایت ثبت می‌شود (جدا از امور مالی پروژه‌های فیبر) و پورسانت سفارش صفر می‌شود. اجرای واقعی کارت‌به‌کارت بر عهدهٔ همین اپراتور مالی است.</small>
+    </div>`);
+  }
+  if (a.canReset) {
+    sections.push(`<div class="panel" style="padding:14px;box-shadow:none;margin-bottom:14px">
+      <div class="panel-head"><h4>بازگشت به صفر (مدیر)</h4><span>سفارش انجام‌شده به صف «جدید» برمی‌گردد و پورسانت صفر می‌شود</span></div>
+      <label class="field">دلیل بازگشت به صفر *<textarea name="resetReason" maxlength="1000" placeholder="مثلاً: سفارش اشتباهی تکمیل شده است"></textarea></label>
+      <div class="dialog-actions" style="justify-content:flex-start;margin-top:12px"><button type="button" class="btn danger" data-oact="reset">بازگشت به صفر</button></div>
     </div>`);
   }
   if (a.canAssignType) {
@@ -686,6 +817,7 @@ async function openOrderDetail(id) {
     <div class="kv" style="margin-bottom:14px">${kv.join("")}</div>
     ${fieldsPanel}
     ${locationPanel}
+    ${attachmentsPanel}
     <div class="panel-head"><h4>پیامک‌های سفارش</h4><span>${faDigits((data.notifications || []).length)} پیامک</span></div>
     <div class="panel" style="padding:8px 14px;box-shadow:none;margin-bottom:14px">${notifsHtml || `<div class="muted">هنوز پیامکی برای این سفارش ثبت نشده است.</div>`}</div>
     <div class="panel-head"><h4>سابقهٔ پیگیری پرداخت‌نشده</h4><span>${faDigits((data.followups || []).length)} مورد</span></div>
@@ -741,7 +873,9 @@ async function openOrderDetail(id) {
         const amount = Number(val("refundRequestAmount"));
         if (!Number.isFinite(amount) || amount <= 0) throw new Error("مبلغ استرداد معتبر نیست.");
         if (note.length < 3) throw new Error("دلیل درخواست استرداد را بنویسید.");
-        await POST(`/api/orders/${id}/request-refund`, { amount, note });
+        const fileInput = form.querySelector("[name=attachmentFiles]");
+        const attachments = await prepareAttachments(fileInput ? fileInput.files : []);
+        await POST(`/api/orders/${id}/request-refund`, { amount, note, attachments });
         toast("درخواست استرداد برای بررسی امور مالی ارسال شد.");
         await refresh();
       });
@@ -753,7 +887,9 @@ async function openOrderDetail(id) {
           const ok = confirm(`استرداد ${money(o.refund_amount || 0)} برای سفارش #${faDigits(id)} ثبت شود؟ خروجی وجه در دفتر مالی مستقل سایت ثبت و پورسانت صفر می‌شود.`);
           if (!ok) { btn.disabled = false; return; }
         }
-        const body = { decision, note, method: val("refundMethod") || "cash" };
+        const fileInput = form.querySelector("[name=attachmentFiles]");
+        const attachments = await prepareAttachments(fileInput ? fileInput.files : []);
+        const body = { decision, note, method: val("refundMethod") || "card_to_card", attachments };
         await POST(`/api/orders/${id}/refund-decision`, body);
         toast(decision === "approve" ? "استرداد وجه تأیید و سند مالی ثبت شد." : "درخواست استرداد رد شد و سفارش به وضعیت مشکل‌دار برگشت.");
         await refresh();
@@ -790,6 +926,14 @@ async function openOrderDetail(id) {
         if (!userId) throw new Error("کارشناس را انتخاب کنید.");
         await POST(`/api/orders/${id}/reassign`, { userId });
         toast("سفارش به کارشناس انتخاب‌شده تخصیص یافت.");
+        await refresh();
+      });
+      bind("[data-oact=reset]", async () => {
+        const reason = val("resetReason");
+        if (reason.length < 3) throw new Error("دلیل بازگشت به صفر را بنویسید.");
+        if (!confirm("سفارش انجام‌شده به صف «جدید» برگردد، پورسانت صفر شود و در تاریخچه ثبت گردد؟")) { const b = form.querySelector("[data-oact=reset]"); if (b) b.disabled = false; return; }
+        await POST(`/api/orders/${id}/reset`, { reason });
+        toast("سفارش به صفر برگشت و پورسانت آن صفر شد.");
         await refresh();
       });
       bind("[data-retry-notification]", async (btn) => {
@@ -868,7 +1012,7 @@ function siteCustomersTableHtml(data) {
     <div class="stat-card"><div class="stat-top"><span>مجموع پرداخت موفق</span><span class="stat-icon">✓</span></div><div class="stat-value sm">${money(t.paidTotal || 0)}</div></div>
     <div class="stat-card"><div class="stat-top"><span>مجموع استرداد</span><span class="stat-icon">↩</span></div><div class="stat-value sm">${money(t.refundTotal || 0)}</div></div>
   </div>`;
-  const body = rows.length ? rows.map((c) => `<tr>
+  const body = rows.length ? rows.map((c) => `<tr class="clickable" data-action="open-site-customer" data-id="${c.id}">
     <td><b>${esc(c.full_name || "—")}</b></td>
     <td dir="ltr">${esc(c.phone || "—")}</td>
     <td>${esc(c.national_id || "—")}</td>
@@ -877,11 +1021,55 @@ function siteCustomersTableHtml(data) {
     <td>${money(c.paid_total || 0)}</td>
     <td>${Number(c.refund_total || 0) > 0 ? `<span class="balance-negative">${money(c.refund_total)}</span>` : "—"}</td>
     <td>${c.last_order_at ? faDateTime(c.last_order_at) : "—"}</td>
-  </tr>`).join("") : emptyRow(8, "هنوز مشتری‌ای از سفارش‌های سایت ساخته نشده است.");
+    <td><button type="button" class="btn sm ghost" data-action="open-site-customer" data-id="${c.id}">مشاهده</button></td>
+  </tr>`).join("") : emptyRow(9, "هنوز مشتری‌ای از سفارش‌های سایت ساخته نشده است.");
   return `${cards}<div class="table-panel"><div class="table-wrap"><table class="data-table">
-    <thead><tr><th>نام</th><th>موبایل</th><th>کد ملی</th><th>تعداد سفارش</th><th>پرداخت‌شده</th><th>مبلغ کل پرداخت</th><th>استرداد</th><th>آخرین سفارش</th></tr></thead>
+    <thead><tr><th>نام</th><th>موبایل</th><th>کد ملی</th><th>تعداد سفارش</th><th>پرداخت‌شده</th><th>مبلغ کل پرداخت</th><th>استرداد</th><th>آخرین سفارش</th><th>پرونده</th></tr></thead>
     <tbody>${body}</tbody></table></div></div>`;
 }
+
+/* پروندهٔ مشتری سایت: هویت + سابقهٔ خرید + گردش مالی مستقل سایت */
+async function openSiteCustomerFile(id) {
+  let data;
+  try { data = await GET(`/api/orders/site-customers/${id}`); } catch (e) { toast(e.message || "خطا در دریافت پرونده مشتری", "error"); return; }
+  const c = data.customer || {};
+  const kv = [];
+  const addKv = (label, value) => kv.push(`<div><b>${esc(label)}</b>${value}</div>`);
+  addKv("نام", esc(c.full_name || "—"));
+  addKv("موبایل", c.phone ? `<span dir="ltr">${esc(c.phone)}</span>` : "—");
+  addKv("کد ملی", esc(c.national_id || "—"));
+  addKv("کد پستی", esc(c.postal_code || "—"));
+  addKv("استان / شهر", `${esc(c.province || "—")}${c.city ? ` / ${esc(c.city)}` : ""}`);
+  addKv("نشانی", esc(c.address || "—"));
+  addKv("شناسه مشتری سایت", `#${faDigits(c.id)}`);
+  addKv("منبع", "ساخته‌شده خودکار از سفارش‌های سایت");
+  addKv("تاریخ ایجاد پرونده", faDateTime(c.created_at));
+
+  const money2 = (v) => money(v || 0);
+  const fin = data.finance || [];
+  const finRows = fin.map((f) => `<tr><td>${f.direction === "in" ? pill("ورودی", "info") : pill("خروجی", "warn")}</td><td>${esc(f.category || "—")}</td><td class="${f.direction === "in" ? "balance-positive" : "balance-negative"}">${money2(f.amount)}</td><td>${esc(LABELS.method[f.method] || f.method || "—")}</td><td>${esc(f.reference || "—")}</td><td>${f.finance_date ? faDateTime(f.finance_date) : "—"}</td></tr>`).join("");
+  const orders = data.orders || [];
+  const orderRows = orders.map((o) => `<tr class="clickable" data-action="open-order" data-id="${o.id}"><td>#${faDigits(o.id)}</td><td>${o.order_type_icon ? esc(o.order_type_icon) + " " : ""}${esc(o.order_type_title || "—")}</td><td>${money2(o.amount)}</td><td>${orderPaymentPill(o.payment_status)}</td><td>${orderStatusPill(o.status)}</td><td>${o.source_created_at ? faDateTime(o.source_created_at) : "—"}</td><td><button type="button" class="btn sm ghost" data-action="open-order" data-id="${o.id}">مشاهده</button></td></tr>`).join("");
+
+  const html = `
+    <div class="hero"><div><h3>${esc(c.full_name || "پرونده مشتری سایت")}</h3><div>${pill("مشتری سایت", "info")}</div></div></div>
+    <div class="panel-head"><h4>اطلاعات هویتی</h4></div>
+    <div class="kv" style="margin-bottom:14px">${kv.join("")}</div>
+    <div class="stats-grid">
+      <div class="stat-card"><div class="stat-top"><span>تعداد سفارش</span><span class="stat-icon">🧾</span></div><div class="stat-value">${faDigits(orders.length)}</div></div>
+      <div class="stat-card"><div class="stat-top"><span>مجموع پرداخت</span><span class="stat-icon">✓</span></div><div class="stat-value sm">${money2((data.totals || {}).paidTotal)}</div></div>
+      <div class="stat-card"><div class="stat-top"><span>مجموع استرداد</span><span class="stat-icon">↩</span></div><div class="stat-value sm">${money2((data.totals || {}).refundTotal)}</div></div>
+    </div>
+    <div class="panel-head"><h4>سابقهٔ خرید</h4><span>${faDigits(orders.length)} سفارش</span></div>
+    <div class="table-wrap" style="margin-bottom:14px"><table class="data-table"><thead><tr><th>کد</th><th>نوع</th><th>مبلغ</th><th>پرداخت</th><th>وضعیت</th><th>زمان ثبت</th><th>عملیات</th></tr></thead><tbody>${orderRows || emptyRow(7, "سفارشی ثبت نشده است.")}</tbody></table></div>
+    <div class="panel-head"><h4>گردش مالی مستقل سایت</h4><span>${faDigits(fin.length)} سند</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>جهت</th><th>دسته</th><th>مبلغ</th><th>روش</th><th>مرجع</th><th>تاریخ</th></tr></thead><tbody>${finRows || emptyRow(6, "سند مالی ثبت نشده است.")}</tbody></table></div>
+    <small class="muted">این پرونده کاملاً از مشتریان پروژه‌های فیبر و امور مالی اصلی جدا نگه داشته می‌شود.</small>`;
+
+  openModal({ title: "پروندهٔ مشتری سایت", wide: true, html });
+}
+
+ACTIONS["open-site-customer"] = (el) => { openSiteCustomerFile(el.dataset.id); };
 
 /* ------------------------------ site finance tab (isolated ledger) ------------------------------ */
 
@@ -982,6 +1170,7 @@ function openSiteFinanceManualModal() {
     <label class="field">دسته<input name="category" maxlength="120" placeholder="مثلاً پورسانت کارشناس / هزینه حمل"></label>
     <label class="field">شماره سفارش مرتبط (اختیاری)<input name="orderId" type="number" min="1" step="1"></label>
     <label class="field wide">شرح<textarea name="description" maxlength="500" rows="2"></textarea></label>
+    <label class="field wide">پیوست سند/فیش (اختیاری — حداکثر ۳ فایل تا ۲ مگابایت، تصویر یا PDF)<input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
   </div>
   <div class="alert info" style="margin-top:12px">این تراکنش فقط در دفتر مالی سرویس سایت ثبت می‌شود و به امور مالی پروژه‌های فیبر ارتباطی ندارد.</div>`;
   openModal({
@@ -989,9 +1178,11 @@ function openSiteFinanceManualModal() {
     wide: true,
     html,
     submitText: "ثبت تراکنش",
-    async onSubmit(fd) {
+    async onSubmit(fd, form) {
       const amount = Number(fd.get("amount"));
       if (!Number.isFinite(amount) || amount <= 0) throw new Error("مبلغ معتبر نیست.");
+      const fileInput = form.querySelector("[name=attachmentFiles]");
+      const attachments = await prepareAttachments(fileInput ? fileInput.files : []);
       await POST("/api/orders/site-finance/manual", {
         direction: String(fd.get("direction") || "out"),
         amount,
@@ -999,7 +1190,8 @@ function openSiteFinanceManualModal() {
         category: String(fd.get("category") || "").trim(),
         description: String(fd.get("description") || "").trim(),
         date: String(fd.get("date") || ""),
-        orderId: fd.get("orderId") ? Number(fd.get("orderId")) : null
+        orderId: fd.get("orderId") ? Number(fd.get("orderId")) : null,
+        attachments
       });
       closeModal();
       toast("تراکنش مالی سایت ثبت شد.");
@@ -1046,6 +1238,7 @@ async function ordersSettingsHtml() {
           <small>سفارش‌های پرداخت‌نشدهٔ باز، یک بار به‌صورت خودکار پیامک یادآوری دریافت می‌کنند.</small>
         </div>
         <label class="field">تأخیر ارسال یادآوری خودکار (دقیقه)<input type="number" name="unpaidAutoSmsDelayMinutes" min="1" max="1440" step="1" value="${esc(String(s.unpaidAutoSmsDelayMinutes || 15))}"><small>بین ۱ تا ۱۴۴۰ دقیقه پس از ثبت سفارش در سایت</small></label>
+        <label class="field">مهلت ورود سفارش پرداخت‌نشده به صف پیگیری (دقیقه)<input type="number" name="unpaidGraceMinutes" min="0" max="240" step="1" value="${esc(String(s.unpaidGraceMinutes !== undefined ? s.unpaidGraceMinutes : 10))}"><small>سفارش پرداخت‌نشده تا این مدت در صف پیگیری نمایش داده نمی‌شود (فرصت تکمیل پرداخت/انصراف). بین ۰ تا ۲۴۰ دقیقه</small></label>
         <div class="field wide"><span>ارسال پیامک به مشتری برای رویدادها (فعال/غیرفعال)</span>
           <div class="check-list" style="grid-template-columns:1fr 1fr">
             ${ORDER_SMS_EVENT_META.map(([key, label]) => `<label><input type="checkbox" name="smsEv_${key}" ${(s.smsEvents && s.smsEvents[key]) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
@@ -1105,6 +1298,17 @@ async function ordersSettingsHtml() {
     </table></div>
   </div>`;
 
+  const dataToolsPanel = `<div class="panel">
+    <div class="panel-head"><h4>ابزارهای یک‌بارهٔ داده (ورود تاریخی / پشتیبان / پاک‌سازی)</h4></div>
+    <div class="alert warn">این ابزارها فقط برای مدیر سفارش‌ها هستند و روی دادهٔ سرویس سایت اثر می‌گذارند. پیش از هر عملیات مخرب، یک نسخهٔ پشتیبان JSON خودکار ساخته می‌شود.</div>
+    <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+      <button type="button" class="btn primary" data-action="orders-import">ورود دادهٔ تاریخی از تاریخ مشخص (از سایت)</button>
+      <button type="button" class="btn ghost" data-action="orders-backup">پشتیبان‌گیری از دادهٔ سایت</button>
+      <button type="button" class="btn danger" data-action="orders-wipe">پاک‌سازی کامل دادهٔ سفارش‌های سایت</button>
+    </div>
+    <p class="muted" style="margin-top:8px">ورود تاریخی با فرم‌های Zibal از بازهٔ انتخابی انجام می‌شود؛ فرم‌های بدون نوع، خودکار به نوع «سایر» متصل می‌شوند. پاک‌سازی، سفارش‌ها، تاریخچه، اطلاع‌رسانی‌ها، مشتریان سایت و اسناد مالی مستقل سایت را حذف می‌کند و شماره‌گذاری سفارش‌ها از ۱ آغاز می‌شود؛ تنظیمات، انواع سفارش، فرم‌ها و کاربران دست‌نخورده می‌مانند.</p>
+  </div>`;
+
   const logs = data.logs || [];
   const logsPanel = `<div class="panel">
     <div class="panel-head"><h4>آخرین رویدادهای اتصال (Bridge Log)</h4><span>${faDigits(logs.length)} رویداد اخیر</span></div>
@@ -1132,9 +1336,11 @@ async function ordersSettingsHtml() {
       const payload = {
         unpaidAutoSmsEnabled: Boolean(form.querySelector("[name=unpaidAutoSmsEnabled]").checked),
         unpaidAutoSmsDelayMinutes: delay,
+        unpaidGraceMinutes: Number(fd.get("unpaidGraceMinutes")),
         smsEvents: {},
         templates: {}
       };
+      if (!Number.isInteger(payload.unpaidGraceMinutes) || payload.unpaidGraceMinutes < 0 || payload.unpaidGraceMinutes > 240) return toast("مهلت ورود به صف پیگیری باید بین ۰ تا ۲۴۰ دقیقه باشد.", "error");
       for (const [key] of ORDER_SMS_EVENT_META) {
         const cb = form.querySelector(`[name=smsEv_${key}]`);
         payload.smsEvents[key] = Boolean(cb && cb.checked);
@@ -1153,7 +1359,7 @@ async function ordersSettingsHtml() {
   }, 0);
 
   return `<div class="alert info">این بخش فقط برای مدیر سفارش‌هاست. متغیرهای محیطی لازم روی سرور ERP: <span class="mono">WP_BASE_URL</span>، <span class="mono">WP_BRIDGE_SECRET</span>، <span class="mono">SMSIR_API_KEY</span>، <span class="mono">SMSIR_LINE_NUMBER</span> (مقادیر محرمانه فقط در پنل ParsPack تنظیم می‌شوند و در این صفحه نمایش داده نمی‌شوند).</div>
-    ${bridgePanel}${settingsPanel}${typesPanel}${formsPanel}${logsPanel}`;
+    ${bridgePanel}${settingsPanel}${typesPanel}${formsPanel}${dataToolsPanel}${logsPanel}`;
 }
 
 ACTIONS["orders-bridge-ping"] = async (el) => {
@@ -1380,6 +1586,67 @@ ACTIONS["orders-maintenance"] = () => {
       const r = await POST("/api/orders/admin/maintenance", {});
       closeModal();
       toast(`اصلاح انجام شد — ساعت‌های اصلاح‌شده: ${faDigits((r && r.clockFixed) || 0)}`);
+      await renderPage();
+    }
+  });
+};
+
+ACTIONS["orders-import"] = () => {
+  openModal({
+    title: "ورود دادهٔ تاریخی از سایت",
+    wide: true,
+    html: `<div class="form-grid">
+      <label class="field">از تاریخ (شمسی)${mapDateInput("importAfter", "")}</label>
+      <label class="field">تا تاریخ (اختیاری، شمسی)${mapDateInput("importBefore", "")}</label>
+      <label class="field">تعداد ردیف در هر صفحه<input type="number" name="perPage" min="5" max="50" step="1" value="25"></label>
+      <label class="field">حداکثر صفحه در هر فرم<input type="number" name="maxPages" min="1" max="200" step="1" value="60"></label>
+      <label class="field wide" style="display:flex;align-items:center;gap:7px"><input type="checkbox" name="fallback" checked> فرم‌های بدون نوع به «سایر» متصل شوند</label>
+    </div>
+    <div class="alert info" style="margin-top:12px">داده از همهٔ فرم‌های Zibal (و فرم‌های فعال ERP) خوانده می‌شود. هر سفارش تکراری به‌روزرسانی (نه دوباره‌سازی) می‌شود. نمونهٔ تاریخ شمسی: ${esc(todayJalali())}</div>`,
+    submitText: "شروع ورود داده",
+    async onSubmit(fd, form) {
+      const after = parseJalaliInput($("#importAfter") ? $("#importAfter").value : "") || "";
+      const before = parseJalaliInput($("#importBefore") ? $("#importBefore").value : "") || "";
+      const perPage = Number(fd.get("perPage")) || 25;
+      const maxPages = Number(fd.get("maxPages")) || 60;
+      const fallback = Boolean(form.querySelector("[name=fallback]") && form.querySelector("[name=fallback]").checked);
+      toast("در حال خواندن دادهٔ تاریخی از سایت... لطفاً منتظر بمانید.");
+      const r = await POST("/api/orders/admin/import", { after, before, perPage, maxPages, fallback });
+      closeModal();
+      toast(`ورود داده کامل شد — جدید: ${faDigits(r.created || 0)}، به‌روزرسانی: ${faDigits(r.updated || 0)}${r.fallbackTypeId ? `، نوع «سایر»: #${faDigits(r.fallbackTypeId)}` : ""}`);
+      await renderPage();
+    }
+  });
+};
+
+ACTIONS["orders-backup"] = () => {
+  openModal({
+    title: "پشتیبان‌گیری از دادهٔ سایت",
+    html: `<label class="field">یادداشت (اختیاری)<input name="note" maxlength="500" placeholder="مثلاً: پیش از پاک‌سازی دیماه"></label>
+      <div class="alert info" style="margin-top:12px">یک نسخهٔ کامل JSON از سفارش‌ها، اسناد مالی مستقل سایت، مشتریان سایت و تاریخچه ذخیره می‌شود. این عملیات چیزی را حذف نمی‌کند.</div>`,
+    submitText: "پشتیبان‌گیری",
+    async onSubmit(fd) {
+      const r = await POST("/api/orders/admin/backup-site-data", { note: String(fd.get("note") || "").trim() });
+      closeModal();
+      toast(`پشتیبان ساخته شد (#${faDigits(r.backupId || 0)}) — سفارش‌ها: ${faDigits((r.counts || {}).orders || 0)}`);
+      await renderPage();
+    }
+  });
+};
+
+ACTIONS["orders-wipe"] = () => {
+  openModal({
+    title: "پاک‌سازی کامل دادهٔ سفارش‌های سایت",
+    wide: true,
+    html: `<div class="alert bad">هشدار: این عملیات همهٔ سفارش‌ها، تاریخچه، اطلاع‌رسانی‌ها، پیگیری‌ها، مشتریان سایت و اسناد مالی مستقل سایت را حذف می‌کند و شماره‌گذاری سفارش‌ها از ۱ شروع می‌شود. پیش از حذف، نسخهٔ پشتیبان JSON به‌طور خودکار ثبت می‌شود. تنظیمات، انواع سفارش، فرم‌ها و کاربران دست‌نخورده می‌مانند.</div>
+      <label class="field">برای تأیید، عبارت دقیق «پاکسازی کامل» را وارد کنید *<input name="confirm" maxlength="60" autocomplete="off"></label>`,
+    submitText: "پاک‌سازی کامل",
+    async onSubmit(fd) {
+      const confirm = String(fd.get("confirm") || "").trim();
+      if (confirm !== "پاکسازی کامل") throw new Error("عبارت تأیید دقیقاً «پاکسازی کامل» نیست.");
+      const r = await POST("/api/orders/admin/wipe-site-data", { confirm });
+      closeModal();
+      toast(`پاک‌سازی انجام شد (پشتیبان #${faDigits(r.backupId || 0)}) — سفارش‌های حذف‌شده: ${faDigits((r.counts || {}).orders || 0)}`);
       await renderPage();
     }
   });

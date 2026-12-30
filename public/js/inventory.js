@@ -338,6 +338,8 @@ function openUserForm(u, perms) {
     <label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="isActive" ${!u || Number(u.is_active) ? "checked" : ""} style="width:auto"> حساب فعال است</label>
   </div>
   <div class="alert info" style="margin-top:10px">نقش «مدیر سیستم» همه مجوزها را دارد. برای سایر نقش‌ها مجوزهای زیر را انتخاب کنید:</div>
+  <div class="alert warn">توجه دربارهٔ سفارش‌های سایت: هر کاربرِ سفارش فقط سفارش‌های «نوع‌هایی» را می‌بیند که در «سفارش‌های سایت → تنظیمات و اتصال سایت → انواع سفارش» در ستون «کارشناسان و پورسانت اختصاصی» به او اختصاص داده شده باشد. اگر مجوز سفارش بدهید اما هیچ نوع سفارشی را اختصاص ندهید، صف کارشناسان و تب‌های مرتبط برای او خالی می‌ماند.</div>
+  <div class="alert warn">توجه دربارهٔ سفارش‌های سایت: هر کاربرِ سفارش فقط سفارش‌های «نوع‌هایی» را می‌بیند که در «سفارش‌های سایت → تنظیمات و اتصال سایت → انواع سفارش» در ستون «کارشناسان و پورسانت اختصاصی» به او اختصاص داده شده باشد. اگر مجوز سفارش بدهید اما هیچ نوع سفارشی را اختصاص ندهید، صف کارشناسان و تب‌های مرتبط برای او خالی می‌ماند.</div>
   ${Object.entries(sections).map(([sec, list]) => `<div class="field" style="margin-bottom:10px"><b>${esc(LABELS.section[sec] || sec)}</b>${checkListHtml("permissionCodes", list, selected, "title", "code")}</div>`).join("")}`;
 
   openModal({

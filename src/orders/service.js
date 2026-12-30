@@ -13,6 +13,9 @@ const { sendSms } = require("../sms");
 const DEFAULT_SETTINGS = {
   unpaidAutoSmsEnabled: true,
   unpaidAutoSmsDelayMinutes: 15,
+  // A submission that reached the gateway but is not yet paid is held out of the follow-up
+  // queue for this many minutes, so an in-flight Zibal payment can still complete.
+  unpaidGraceMinutes: 10,
   // Master switches for every customer-facing SMS event (the «انجام شد» etc. are always logged in
   // the order timeline even when their SMS is disabled).
   smsEvents: {
@@ -155,6 +158,7 @@ async function getOrdersSettings(db) {
   return {
     unpaidAutoSmsEnabled: raw.unpaidAutoSmsEnabled === undefined ? DEFAULT_SETTINGS.unpaidAutoSmsEnabled : Boolean(raw.unpaidAutoSmsEnabled),
     unpaidAutoSmsDelayMinutes: Math.min(1440, Math.max(1, Number(raw.unpaidAutoSmsDelayMinutes) || DEFAULT_SETTINGS.unpaidAutoSmsDelayMinutes)),
+    unpaidGraceMinutes: Math.min(240, Math.max(0, Number.isFinite(Number(raw.unpaidGraceMinutes)) ? Number(raw.unpaidGraceMinutes) : DEFAULT_SETTINGS.unpaidGraceMinutes)),
     smsEvents,
     templates
   };
