@@ -20,10 +20,10 @@ PAGES.projects = async () => {
       ${canBulk ? `<button class="btn ghost" data-action="bulk-access" data-scope="project">دسترسی گروهی با برچسب</button>` : ""}
       ${can("projects.manage") ? `<button class="btn primary" data-action="new-project">+ پروژه جدید</button>` : ""}
     </div></div>
-    <div class="tabs">
-      <button class="tab ${f.archived === "active" ? "active" : ""}" data-action="project-arch-tab" data-archived="active">پروژه‌های فعال</button>
-      <button class="tab ${f.archived === "archived" ? "active" : ""}" data-action="project-arch-tab" data-archived="archived">بایگانی پروژه‌ها</button>
-    </div>
+    ${tabsHtml([
+      { label: "پروژه‌های فعال", active: f.archived === "active", attrs: 'data-action="project-arch-tab" data-archived="active"' },
+      { label: "بایگانی پروژه‌ها", active: f.archived === "archived", attrs: 'data-action="project-arch-tab" data-archived="archived"' }
+    ])}
     <form class="toolbar" id="projectFilterForm">
       <input class="search" type="text" name="q" placeholder="جستجو: عنوان، کد، مرکز مخابراتی، موقعیت..." value="${esc(f.q)}">
       <select name="tag">${opt("", "همه برچسب‌ها", f.tag)}${tags.map((t) => opt(t.id, t.title, f.tag)).join("")}</select>
@@ -405,10 +405,9 @@ async function renderProjectDetail(id) {
       <div class="mini-stat"><small>پرداختی پروژه (خارج)</small><b>−${money(s.out_payments)}</b></div>
       <div class="mini-stat"><small>سود پروژه (پس از بهای کالا)</small><b class="${s.profit >= 0 ? "balance-positive" : "balance-negative"}">${signedMoney(s.profit)}</b><small>بهای کالای فروش‌رفته: ${money(s.cogs)}</small></div>
     </div>
-    <div class="tabs">
-      ${[["overview", "اطلاعات کلی"], ["customers", `مشتریان (${faDigits(d.customers.length)})`], ["team", `تیم (${faDigits(d.team.length)})`], ["tasks", `وظایف (${faDigits(d.tasks.length)})`], ["finance", "اسناد مالی"], ["history", "تاریخچه"], ["chat", `گفتگو و پیوست‌ها (${faDigits(d.messages.length)})`]]
-        .map(([k, l]) => `<button class="tab ${tab === k ? "active" : ""}" data-action="proj-tab" data-tab="${k}">${esc(l)}</button>`).join("")}
-    </div>`;
+    ${tabsHtml([["overview", "اطلاعات کلی"], ["customers", `مشتریان (${faDigits(d.customers.length)})`], ["team", `تیم (${faDigits(d.team.length)})`], ["tasks", `وظایف (${faDigits(d.tasks.length)})`], ["finance", "اسناد مالی"], ["history", "تاریخچه"], ["chat", `گفتگو و پیوست‌ها (${faDigits(d.messages.length)})`]]
+      .map(([k, l]) => ({ label: l, active: tab === k, attrs: `data-action="proj-tab" data-tab="${k}"` })))}
+`;
 
   if (tab === "overview") {
     html += `<div class="panel"><div class="panel-head"><h4>اطلاعات پروژه</h4></div>

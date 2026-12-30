@@ -3,6 +3,7 @@ require("dotenv").config();
 const path = require("path");
 const express = require("express");
 const helmet = require("helmet");
+const compression = require("compression");
 const session = require("express-session");
 const MySQLStore = require("express-mysql-session")(session);
 const bcrypt = require("bcryptjs");
@@ -21,7 +22,10 @@ let migrationsReady = false;
 let migrationError = null;
 
 app.set("trust proxy", 1);
+app.set("x-powered-by", false);
 app.use(helmet({ contentSecurityPolicy: false }));
+// gzip/deflate responses (JS bundles ~200KB uncompressed, JSON payloads) — big win on slow links.
+app.use(compression({ threshold: 1024 }));
 // Keep the exact raw body for HMAC verification of the WordPress bridge webhook.
 app.use(express.json({
   limit: "12mb",
@@ -98,7 +102,13 @@ app.use(require("./src/routes/lookups"));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "آدرس درخواستی پیدا نشد." }));
 
-app.use(express.static(path.join(__dirname, "public")));
+app.use(express.static(path.join(__dirname, "public"), {
+  etag: true,
+  setHeaders(res, filePath) {
+    // Vendor assets (leaflet) are version-stable; everything else revalidates with ETag so deploys show up immediately.
+    if (filePath.includes(`${path.sep}vendor${path.sep}`)) res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+  }
+}));
 app.get("*", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
 app.use((err, req, res, next) => {

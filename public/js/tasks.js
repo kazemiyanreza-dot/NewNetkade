@@ -10,7 +10,7 @@ PAGES.inbox = async () => {
   if (can("tasks.view_all")) scopes.push(["all", "همه کارتابل‌ها"]);
   let html = `<div class="page-heading"><div><h3>کارتابل و وظایف</h3><p>ارجاع کار به همکاران، پیگیری وضعیت، زمان‌سنجی و بازبینی انجام کار</p></div>
     <div class="head-actions"><button class="btn ghost" data-action="export-excel" data-type="tasks" data-scope="${esc(f.scope)}" data-status="${esc(f.status)}">خروجی اکسل</button>${can("tasks.manage") ? `<button class="btn primary" data-action="new-task">+ وظیفه جدید</button>` : ""}</div></div>
-  <div class="tabs">${scopes.map(([k, l]) => `<button class="tab ${f.scope === k ? "active" : ""}" data-action="task-scope" data-scope="${k}">${esc(l)}</button>`).join("")}</div>
+  ${tabsHtml(scopes.map(([k, l]) => ({ label: l, active: f.scope === k, attrs: `data-action="task-scope" data-scope="${k}"` })))}
   <form class="toolbar" id="taskFilterForm">
     <select name="status">
       ${opt("", "همه وضعیت‌ها", f.status)}

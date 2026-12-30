@@ -247,22 +247,33 @@ const PAGE_TITLES = {
 function can(code) { return Boolean(state.user && (state.user.isAdmin || (state.user.permissions || []).includes(code))); }
 function canAny(codes) { return Boolean(state.user && (state.user.isAdmin || codes.some((c) => (state.user.permissions || []).includes(c)))); }
 
+const apiInflight = new Map();
 async function api(method, url, body) {
   const opts = { method, headers: {}, credentials: "same-origin" };
   if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
-  let res;
-  try { res = await fetch(url, opts); } catch (_) { throw new Error("ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید."); }
-  let data = null;
-  const text = await res.text();
-  try { data = text ? JSON.parse(text) : null; } catch (_) { data = null; }
-  if (res.status === 401 && !url.includes("/api/auth/")) {
-    state.user = null; showLogin(); throw new Error((data && data.error) || "نشست شما منقضی شده است؛ دوباره وارد شوید.");
+  // De-duplicate identical concurrent GETs (two panels asking the same lookups/endpoint at once).
+  const dedupeKey = (method === "GET" && body === undefined) ? url : null;
+  if (dedupeKey && apiInflight.has(dedupeKey)) return apiInflight.get(dedupeKey);
+  const run = (async () => {
+    let res;
+    try { res = await fetch(url, opts); } catch (_) { throw new Error("ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید."); }
+    let data = null;
+    const text = await res.text();
+    try { data = text ? JSON.parse(text) : null; } catch (_) { data = null; }
+    if (res.status === 401 && !url.includes("/api/auth/")) {
+      state.user = null; showLogin(); throw new Error((data && data.error) || "نشست شما منقضی شده است؛ دوباره وارد شوید.");
+    }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || `خطای سرور (${res.status})`);
+      err.status = res.status; throw err;
+    }
+    return data;
+  })();
+  if (dedupeKey) {
+    apiInflight.set(dedupeKey, run);
+    run.then(() => apiInflight.delete(dedupeKey), () => apiInflight.delete(dedupeKey));
   }
-  if (!res.ok) {
-    const err = new Error((data && data.error) || `خطای سرور (${res.status})`);
-    err.status = res.status; throw err;
-  }
-  return data;
+  return run;
 }
 const GET = (u) => api("GET", u);
 const POST = (u, b) => api("POST", u, b === undefined ? {} : b);
@@ -306,6 +317,11 @@ function openModal({ title, wide = false, html = "", onSubmit = null, submitText
   $$("[data-modal-close]", form).forEach((b) => b.addEventListener("click", closeModal));
   if (onMount) onMount(form);
   if (!dialog.open) dialog.showModal();
+  const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  if (!coarse) {
+    const first = form.querySelector("input:not([type=hidden]),select,textarea");
+    if (first) setTimeout(() => { try { first.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }, 30);
+  }
 }
 
 function closeModal() { const d = $("#modal"); if (d.open) d.close(); }
@@ -340,6 +356,21 @@ async function lookup(name, force = false) {
 function clearLookups() { state.lookups = {}; }
 
 function emptyRow(colspan, text = "موردی برای نمایش وجود ندارد.") { return `<tr><td colspan="${colspan}" class="empty">${esc(text)}</td></tr>`; }
+
+/* Stat card (KPI) — shared by all dashboards so the same markup/style is used everywhere. */
+function statCard(label, value, foot, icon = "◈", cls = "") {
+  return `<div class="stat-card ${esc(cls)}"><div class="stat-top"><span>${esc(label)}</span><span class="stat-icon">${icon}</span></div>
+    <div class="stat-value ${esc(cls)}">${value}</div><div class="stat-foot">${esc(foot || "")}</div></div>`;
+}
+
+/* Tab strip with real-data count badges and proper ARIA. */
+function tabsHtml(items) {
+  const buttons = items.map((it) => {
+    const count = it.count === null || it.count === undefined ? "" : `<span class="count">${faDigits(it.count)}</span>`;
+    return `<button type="button" role="tab" aria-selected="${it.active ? "true" : "false"}" class="tab${it.active ? " active" : ""}" ${it.attrs || ""}>${esc(it.label)}${count}</button>`;
+  }).join("");
+  return `<div class="tabs" role="tablist">${buttons}</div>`;
+}
 
 /* ------------------------------- tags modal ------------------------------- */
 ACTIONS["manage-tags"] = async (el) => {
@@ -386,6 +417,15 @@ function applyNavPermissions() {
     const perms = btn.dataset.perm ? btn.dataset.perm.split(",") : null;
     btn.classList.toggle("hidden", Boolean(perms && !canAny(perms)));
   });
+  $$("#mainNav .nav-group").forEach((group) => {
+    const visible = $$(".nav-item:not(.hidden)", group).length;
+    group.classList.toggle("hidden", visible === 0);
+  });
+}
+function toggleSidebar(open) {
+  const bar = $("#sidebar"); const bd = $("#sidebarBackdrop");
+  if (bar) bar.classList.toggle("open", open);
+  if (bd) bd.classList.toggle("show", open);
 }
 function setActiveNav() {
   $$("#mainNav .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === state.page));
@@ -394,19 +434,23 @@ function navigate(page, params = {}) {
   if (!PAGES[page]) page = "dashboard";
   state.page = page;
   if (params.projectId !== undefined) state.projectView = params.projectId;
-  $("#sidebar").classList.remove("open");
+  toggleSidebar(false);
   $("#pageTitle").textContent = PAGE_TITLES[page] || "";
   setActiveNav();
   renderPage();
   window.scrollTo({ top: 0 });
 }
+let renderToken = 0;
 async function renderPage() {
+  const token = ++renderToken;
   const content = $("#pageContent");
   content.innerHTML = `<div class="panel"><div class="muted">در حال بارگذاری...</div></div>`;
   try {
     const html = await PAGES[state.page]();
+    if (token !== renderToken) return; // a newer render superseded this one
     if (typeof html === "string") content.innerHTML = html;
   } catch (err) {
+    if (token !== renderToken) return;
     content.innerHTML = `<div class="panel">${errorPanel(err)} <button class="btn ghost" data-action="refresh-page">تلاش دوباره</button></div>`;
   }
 }
@@ -428,6 +472,8 @@ function showApp() {
   $("#userRole").textContent = LABELS.role[u.role] || u.role;
   applyNavPermissions();
   updateBell(state.openTasks);
+  const dateEl = $("#topDate");
+  if (dateEl) dateEl.textContent = `امروز ${faDate(todayStr())}`;
   if (!PAGES[state.page]) state.page = "dashboard";
   if (state.page === "dashboard") { setActiveNav(); $("#pageTitle").textContent = PAGE_TITLES.dashboard; }
   renderPage();
@@ -468,7 +514,10 @@ function bindShell() {
     state.ordersTab = "queue"; state.orderFilters = { q: "", typeId: "", status: "", unmapped: false, month: "", mapFrom: "", mapTo: "", finFrom: "", finTo: "", custQ: "", from: "", to: "", page: 1, perPage: 20 };
     showLogin();
   });
-  $("#menuBtn").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
+  $("#menuBtn").addEventListener("click", () => toggleSidebar(!$("#sidebar").classList.contains("open")));
+  const backdrop = $("#sidebarBackdrop");
+  if (backdrop) backdrop.addEventListener("click", () => toggleSidebar(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleSidebar(false); });
   $$("#mainNav .nav-item").forEach((btn) => btn.addEventListener("click", () => {
     if (btn.classList.contains("hidden")) return;
     if (btn.dataset.page === "projects") { state.projectView = null; state.projectDetail = null; }

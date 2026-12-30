@@ -22,7 +22,7 @@ PAGES.contractors = async () => {
   const heading = `<div class="page-heading">
     <div><h3>پیمانکاران و تأمین‌کنندگان</h3><p>صدور فاکتور توسط پیمانکار، تأیید و پرداخت توسط مدیر/مالی، ثبت در انبار و دفتر مالی</p></div>
     <div class="head-actions" id="contractorActions"></div></div>`;
-  let html = `${heading}<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.contractorTab === k ? "active" : ""}" data-action="contractor-tab" data-tab="${k}">${esc(l)}</button>`).join("")}</div>
+  let html = `${heading}${tabsHtml(tabs.map(([k, l]) => ({ label: l, active: state.contractorTab === k, attrs: `data-action="contractor-tab" data-tab="${k}"` })))}
     <div id="contractorBody"><div class="panel"><div class="muted">در حال بارگذاری...</div></div></div>`;
   setTimeout(async () => {
     const body = $("#contractorBody");

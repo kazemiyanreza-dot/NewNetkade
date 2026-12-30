@@ -1,36 +1,42 @@
 /* Dashboard + Reports pages */
 "use strict";
 
-function statCard(label, value, foot, icon = "◈", cls = "") {
-  return `<div class="stat-card"><div class="stat-top"><span>${esc(label)}</span><span class="stat-icon">${icon}</span></div>
-    <div class="stat-value ${cls}">${value}</div><div class="stat-foot">${esc(foot || "")}</div></div>`;
-}
+const DASH_ICONS = {
+  customers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/></svg>',
+  projects: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
+  inbox: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1Z"/></svg>',
+  wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><path d="M6 14.5h4"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 7l6 6 4-4 8 8"/><path d="M17 17h4v-4"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+  box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M21 8 12 3 3 8v8l9 5 9-5Z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/></svg>'
+};
 
 PAGES.dashboard = async () => {
   const d = await GET("/api/dashboard");
   const f = d.financial;
   const inv = d.inventory;
-  let html = `<div class="page-heading"><div><h3>نمای کلی امروز</h3><p>تاریخ امروز: ${faDate(d.date)} • ${state.user.isAdmin ? "شما به همه بخش‌ها دسترسی دارید." : "دسترسی‌های شما بر اساس مجوزهای تعیین‌شده است."}</p></div>
+  let html = `<div class="page-heading">
+    <div><h3>نمای کلی امروز</h3><p>امروز ${faDate(d.date)} • ${state.user.isAdmin ? "شما به همه بخش‌ها دسترسی دارید." : "دسترسی‌های شما بر اساس مجوزهای تعیین‌شده است."}</p></div>
     <div class="head-actions">${can("tasks.manage") ? `<button class="btn primary" data-action="new-task">+ وظیفه جدید</button>` : ""}${can("customers.manage") ? `<button class="btn ghost" data-action="new-customer">+ مشتری جدید</button>` : ""}</div></div>`;
 
   html += `<div class="stats-grid">
-    ${statCard("مشتریان فعال", faDigits(d.customers), "پرونده‌های قابل مشاهده شما", "♙")}
-    ${statCard("پروژه‌های فعال", faDigits(d.activeProjects), `${faDigits(d.archivedProjects)} بایگانی‌شده • ${faDigits(d.projects)} کل`, "⌂")}
-    ${statCard("وظایف باز من", faDigits(d.myOpenTasks), `${faDigits(d.tasks.overdue)} مورد معوق در ${d.tasks.scope === "all" ? "کل مجموعه" : "کارتابل شما"}`, "✉")}
-    ${f ? statCard("مطالبات از مشتریان", money(f.receivables), `کل فروش ${money(f.invoiced)}`, "⇄") : statCard("گردش مالی", "—", "دسترسی به بخش مالی ندارید", "⇄")}
+    ${statCard("مشتریان فعال", faDigits(d.customers), "پرونده‌های قابل مشاهده شما", DASH_ICONS.customers)}
+    ${statCard("پروژه‌های فعال", faDigits(d.activeProjects), `${faDigits(d.archivedProjects)} بایگانی‌شده • ${faDigits(d.projects)} کل`, DASH_ICONS.projects)}
+    ${statCard("وظایف باز من", faDigits(d.myOpenTasks), `${faDigits(d.tasks.overdue)} مورد معوق در ${d.tasks.scope === "all" ? "کل مجموعه" : "کارتابل شما"}`, DASH_ICONS.inbox, d.tasks.overdue ? "warn" : "")}
+    ${f ? statCard("مطالبات از مشتریان", money(f.receivables), `کل فروش ${money(f.invoiced)}`, DASH_ICONS.wallet, "info") : statCard("گردش مالی", "—", "دسترسی به بخش مالی ندارید", DASH_ICONS.wallet)}
   </div>`;
 
-  if (f) {
-    html += `<div class="stats-grid">
-      ${statCard("دریافتی این ماه", money(f.receivedThisMonth), "وجه دریافت‌شده از مشتریان", "↓")}
-      ${statCard("پرداختی این ماه", money(f.paidThisMonth), "پرداخت به پیمانکاران و تأمین‌کنندگان", "↑")}
-      ${statCard("وظایف در حال انجام", faDigits(d.tasks.inProgress), `${faDigits(d.tasks.pending)} مورد در انتظار/جدید`, "◔")}
-      ${statCard("واحدهای کم‌موجودی", inv ? faDigits(inv.lowStock) : "—", inv ? `ارزش تقریبی انبار: ${money(inv.stockValue)}` : "دسترسی انبار ندارید", "▤")}
-    </div>`;
-  }
-
   html += `<div class="two-col">
-    <div class="panel"><div class="panel-head"><h4>آخرین وظایف من</h4><button class="btn sm ghost" data-action="goto" data-page="inbox">مشاهده کارتابل</button></div>`;
+    <div class="panel">
+      <div class="panel-head"><h4>کارتابل من</h4><button class="btn sm ghost" data-action="goto" data-page="inbox">مشاهده کارتابل</button></div>
+      <div class="mini-stats">
+        <div class="mini-stat"><small>وظایف باز من</small><b>${faDigits(d.myOpenTasks)}</b></div>
+        <div class="mini-stat"><small>در حال انجام</small><b>${faDigits(d.tasks.inProgress)}</b></div>
+        <div class="mini-stat"><small>معوق</small><b class="${d.tasks.overdue ? "balance-negative" : ""}">${faDigits(d.tasks.overdue)}</b></div>
+        <div class="mini-stat"><small>انجام‌شده (کل)</small><b>${faDigits(d.tasks.done)}</b></div>
+      </div>`;
+
   if (d.myRecentTasks && d.myRecentTasks.length) {
     html += `<div class="table-wrap"><table class="data-table"><thead><tr><th>عنوان</th><th>مشتری / پروژه</th><th>اولویت</th><th>مهلت</th><th>وضعیت</th></tr></thead><tbody>` +
       d.myRecentTasks.map((t) => `<tr class="clickable" data-action="open-task" data-id="${t.id}">
@@ -39,9 +45,9 @@ PAGES.dashboard = async () => {
         <td>${pill(LABELS.priority[t.priority] || t.priority, LABELS.priorityClass[t.priority])}</td>
         <td>${faDate(t.due_date)}</td><td>${taskStatusPill(t.status)}</td></tr>`).join("") + `</tbody></table></div>`;
   } else html += `<div class="muted">وظیفه‌ای برای شما ثبت نشده است.</div>`;
-  html += `</div>`;
 
-  html += `<div class="panel"><div class="panel-head"><h4>دسترسی سریع</h4></div><div class="quick-grid">
+  html += `</div>
+    <div class="panel"><div class="panel-head"><h4>دسترسی سریع</h4></div><div class="quick-grid">
     ${can("finance.manage") ? `<button class="quick-action" data-action="new-invoice" data-type="proforma"><b>پیش‌فاکتور جدید</b><small>ثبت پیش‌فاکتور بدون اثر انبار و بدهی</small></button>` : ""}
     ${can("finance.manage") ? `<button class="quick-action" data-action="new-invoice" data-type="sales"><b>فاکتور فروش جدید</b><small>صدور فاکتور، کاهش انبار و ثبت بدهی</small></button>` : ""}
     ${can("finance.manage") ? `<button class="quick-action" data-action="new-payment" data-dir="in"><b>ثبت دریافت</b><small>دریافت وجه از مشتری (نقد، چک، کارت...)</small></button>` : ""}
@@ -49,6 +55,15 @@ PAGES.dashboard = async () => {
     ${can("projects.manage") ? `<button class="quick-action" data-action="new-project"><b>پروژه جدید</b><small>ایجاد پروژه و اتصال مشتریان و تیم</small></button>` : ""}
     ${can("inventory.manage") ? `<button class="quick-action" data-action="new-product"><b>کالا / خدمت جدید</b><small>تعریف کالا یا خدمت در انبار</small></button>` : ""}
   </div></div></div>`;
+
+  if (f) {
+    html += `<div class="stats-grid">
+      ${statCard("دریافتی این ماه", money(f.receivedThisMonth), "وجه دریافت‌شده از مشتریان", DASH_ICONS.down, "good")}
+      ${statCard("پرداختی این ماه", money(f.paidThisMonth), "پرداخت به پیمانکاران و تأمین‌کنندگان", DASH_ICONS.up, "bad")}
+      ${statCard("وظایف در حال انجام", faDigits(d.tasks.inProgress), `${faDigits(d.tasks.pending)} مورد در انتظار/جدید`, DASH_ICONS.clock)}
+      ${statCard("واحدهای کم‌موجودی", inv ? faDigits(inv.lowStock) : "—", inv ? `ارزش تقریبی انبار: ${money(inv.stockValue)}` : "دسترسی انبار ندارید", DASH_ICONS.box, inv && inv.lowStock ? "warn" : "")}
+    </div>`;
+  }
 
   if (f && f.recentPayments && f.recentPayments.length) {
     html += `<div class="panel"><div class="panel-head"><h4>آخرین اسناد مالی</h4><button class="btn sm ghost" data-action="goto" data-page="finance" data-tab="payments">مشاهده همه</button></div>
@@ -88,10 +103,10 @@ PAGES.reports = async () => {
   </form>`;
 
   html += `<div class="stats-grid">
-    ${statCard("فروش (فاکتور صادرشده)", money(f.invoiced), `${faDigits(f.invoiceCount)} فاکتور در بازه`, "⇄")}
-    ${statCard("دریافتی", money(f.received), "وجه دریافت‌شده در بازه", "↓")}
-    ${statCard("پرداختی", "−" + money(f.paidOut), "پرداخت به اشخاص در بازه", "↑")}
-    ${statCard("خالص جریان نقدی", money(f.netCash), `کل مطالبات تاکنون: ${money(f.receivablesAllTime)}`, "◈")}
+    ${statCard("فروش (فاکتور صادرشده)", money(f.invoiced), `${faDigits(f.invoiceCount)} فاکتور در بازه`, DASH_ICONS.wallet, "info")}
+    ${statCard("دریافتی", money(f.received), "وجه دریافت‌شده در بازه", DASH_ICONS.down, "good")}
+    ${statCard("پرداختی", "−" + money(f.paidOut), "پرداخت به اشخاص در بازه", DASH_ICONS.up, "bad")}
+    ${statCard("خالص جریان نقدی", money(f.netCash), `کل مطالبات تاکنون: ${money(f.receivablesAllTime)}`, DASH_ICONS.customers)}
   </div>`;
 
   html += `<div class="two-col"><div class="panel"><div class="panel-head"><h4>روند ۶ ماه اخیر (شمسی)</h4><span>فروش / دریافت / پرداخت <button class="btn sm ghost" data-action="export-excel" data-type="monthly">خروجی اکسل</button></span></div>

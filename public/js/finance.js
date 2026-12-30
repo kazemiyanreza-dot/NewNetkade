@@ -11,7 +11,7 @@ PAGES.finance = async () => {
   if (canPersons) tabs.push(["persons", "اشخاص (بازاریاب/تأمین‌کننده/پیمانکار)"]);
   if (!tabs.some(([k]) => k === state.financeTab)) state.financeTab = tabs.length ? tabs[0][0] : "proformas";
   let html = `<div class="page-heading"><div><h3>امور مالی</h3><p>پیش‌فاکتور، فاکتور فروش، دریافت و پرداخت (نقد/چک/کارت)، اشخاص و بازاریابان</p></div><div class="head-actions" id="financeActions"></div></div>
-    <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${state.financeTab === k ? "active" : ""}" data-action="finance-tab" data-tab="${k}">${esc(l)}</button>`).join("")}</div>
+    ${tabsHtml(tabs.map(([k, l]) => ({ label: l, active: state.financeTab === k, attrs: `data-action="finance-tab" data-tab="${k}"` })))}
     <div id="financeBody"><div class="panel"><div class="muted">در حال بارگذاری...</div></div></div>`;
   setTimeout(async () => {
     const body = $("#financeBody");

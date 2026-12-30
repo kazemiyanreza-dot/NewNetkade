@@ -41,6 +41,13 @@ const ORDER_NOTIFY_EVENT = {
 };
 const ORDER_NOTIFY_STATUS = { queued: "در صف ارسال", sending: "در حال ارسال", sent: "ارسال‌شده", failed: "ناموفق", skipped: "ارسال‌نشده" };
 const ORDER_NOTIFY_CLASS = { queued: "warn", sending: "info", sent: "good", failed: "bad", skipped: "" };
+const ORDER_ICONS = {
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 6 9 17l-5-5"/></svg>',
+  percent: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M19 5 5 19"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"/></svg>'
+};
+
 const ORDER_TABS_META = [
   ["queue", "صف کارشناسان"],
   ["mine", "سفارش‌های من"],
@@ -234,13 +241,12 @@ function orderTabsHtml(tab, summary) {
     problems: summary ? numberOrNull(summary.problems) : null,
     finance: summary ? numberOrNull(summary.financePending) : null
   };
-  const buttons = ORDER_TABS_META.filter(([k]) => orderTabAllowed(k)).map(([key, label]) => {
+  const items = ORDER_TABS_META.filter(([k]) => orderTabAllowed(k)).map(([key, label]) => {
     let count = counts[key];
     if (key === "finance" && !count) count = null;
-    const badge = count !== null && count !== undefined ? `<span class="count">${faDigits(count)}</span>` : "";
-    return `<button type="button" class="tab ${tab === key ? "active" : ""}" data-action="orders-tab" data-tab="${key}">${esc(label)}${badge}</button>`;
-  }).join("");
-  return `<div class="tabs">${buttons}</div>`;
+    return { label, count, active: tab === key, attrs: `data-action="orders-tab" data-tab="${key}"` };
+  });
+  return tabsHtml(items);
 }
 function numberOrNull(v) {
   const n = Number(v);
@@ -477,18 +483,18 @@ async function ordersDashboardHtml() {
   const data = await GET(`/api/orders/dashboard${month ? `?month=${encodeURIComponent(month)}` : ""}`);
   const t = data.totals;
   const monthOptions = (data.monthOptions || []).map((m) => opt(m.key, m.label, data.month)).join("");
-  const cards = `
-    <div class="stats-grid">
-      <div class="stat-card"><div class="stat-top"><span>سفارش‌های انجام‌شده</span><span class="stat-icon">✓</span></div><div class="stat-value">${faDigits(t.done_count)}</div><div class="stat-foot">در ${esc(data.label)}</div></div>
-      <div class="stat-card"><div class="stat-top"><span>مجموع پورسانت ماه</span><span class="stat-icon">٪</span></div><div class="stat-value sm">${money(t.commission_total)}</div><div class="stat-foot">مبلغ سفارش‌های انجام‌شده: ${money(t.done_amount)}</div></div>
-      <div class="stat-card"><div class="stat-top"><span>سفارش‌های در جریان</span><span class="stat-icon">◔</span></div><div class="stat-value">${faDigits(t.open_count)}</div><div class="stat-foot">مشکل‌دار: ${faDigits(t.problem_count)}</div></div>
-      <div class="stat-card"><div class="stat-top"><span>پیگیری پرداخت‌نشده</span><span class="stat-icon">☎</span></div><div class="stat-value">${faDigits(t.unpaid_open)}</div><div class="stat-foot">استردادشده در ماه: ${faDigits(t.refunded_count)}</div></div>
+  const cards = `<div class="stats-grid">
+      ${statCard("سفارش‌های انجام‌شده", faDigits(t.done_count), `در ${data.label}`, ORDER_ICONS.check, "good")}
+      ${statCard("مجموع پورسانت ماه", money(t.commission_total), `مبلغ سفارش‌های انجام‌شده: ${money(t.done_amount)}`, ORDER_ICONS.percent, "accent")}
+      ${statCard("سفارش‌های در جریان", faDigits(t.open_count), `مشکل‌دار: ${faDigits(t.problem_count)}`, ORDER_ICONS.clock, t.problem_count ? "warn" : "")}
+      ${statCard("پیگیری پرداخت‌نشده", faDigits(t.unpaid_open), `استردادشده در ماه: ${faDigits(t.refunded_count)}`, ORDER_ICONS.phone, "info")}
     </div>`;
+  const maxCommission = Math.max(1, ...(data.rows || []).map((r) => num(r.commission_total)));
   const rows = (data.rows || []).map((r) => `<tr>
     <td><b>${esc(r.full_name || "—")}</b> ${pill(LABELS.role[r.role] || r.role || "", "")}</td>
     <td><b>${faDigits(r.done_count)}</b></td>
     <td>${money(r.done_amount)}</td>
-    <td><b class="balance-positive">${money(r.commission_total)}</b></td>
+    <td><b class="balance-positive">${money(r.commission_total)}</b><div class="bar"><i style="width:${Math.round(num(r.commission_total) / maxCommission * 100)}%"></i></div></td>
     <td>${r.done_count ? formatDuration(num(r.avg_minutes) * 60) : "—"}</td>
     <td>${faDigits(r.open_count)}</td>
     <td>${r.problem_count ? pill(faDigits(r.problem_count), "bad") : "۰"}</td>
