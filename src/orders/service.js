@@ -34,7 +34,7 @@ const DEFAULT_SETTINGS = {
 };
 const TEMPLATE_KEYS = Object.keys(DEFAULT_SETTINGS.templates);
 const SMS_EVENT_KEYS = Object.keys(DEFAULT_SETTINGS.smsEvents);
-const FIELD_MAP_KEYS = ["name", "phone", "national_id", "address", "province", "customer_label", "latitude", "longitude", "email"];
+const FIELD_MAP_KEYS = ["name", "name_alt", "phone", "phone_alt", "national_id", "address", "province", "province_alt", "customer_label", "latitude", "longitude", "email"];
 
 /* ------------------------------ small utilities ------------------------------ */
 
@@ -365,8 +365,7 @@ function autoDetectFieldMap(fieldMeta) {
 
 function extractCustomer(fields, fieldMap) {
   const map = fieldMap && typeof fieldMap === "object" ? fieldMap : {};
-  const get = (key) => {
-    const id = map[key];
+  const readId = (id) => {
     if (!id) return "";
     const direct = fields ? fields[String(id)] : "";
     if (direct !== undefined && direct !== null && String(direct).trim() !== "") return String(direct).trim();
@@ -382,6 +381,9 @@ function extractCustomer(fields, fieldMap) {
     parts.sort((a, b) => a[0] - b[0]);
     return parts.map((p) => p[1]).join(" ").trim();
   };
+  // Conditional Gravity Forms fields can swap which id carries the answer (e.g. form 33 puts the
+  // mobile in id 65 for some submissions and in id 4 for others). `<key>_alt` is an optional fallback.
+  const get = (key) => readId(map[key]) || readId(map[`${key}_alt`]);
   const name = clean(get("name"), 190);
   const phone = normalizePhone(get("phone"));
   const nationalId = toLatinDigits(get("national_id")).replace(/\D+/g, "").slice(0, 10);

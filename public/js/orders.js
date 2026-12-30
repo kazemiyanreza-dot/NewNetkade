@@ -58,8 +58,10 @@ const ORDER_PAYMENT_METHODS = [
   ["cash", "نقد"], ["card_to_card", "کارت به کارت"], ["bank_deposit", "واریز به حساب"], ["online", "پرداخت آنلاین"]
 ];
 const ORDER_FIELD_MAP_FIELDS = [
-  ["name", "نام و نام خانوادگی"], ["phone", "شماره موبایل"], ["national_id", "کد ملی"],
-  ["address", "آدرس"], ["province", "استان"], ["customer_label", "فیلد نام نمایشی مشتری (ستون «مشتری»)"],
+  ["name", "نام و نام خانوادگی"], ["name_alt", "نام جایگزین (اختیاری)"], ["phone", "شماره موبایل"],
+  ["phone_alt", "موبایل جایگزین (اختیاری)"], ["national_id", "کد ملی"],
+  ["address", "آدرس"], ["province", "استان"], ["province_alt", "استان جایگزین (اختیاری)"],
+  ["customer_label", "فیلد نام نمایشی مشتری (ستون «مشتری»)"],
   ["latitude", "عرض جغرافیایی (Lat)"], ["longitude", "طول جغرافیایی (Lng)"], ["email", "ایمیل"]
 ];
 const ORDER_ICON_OPTIONS = [
