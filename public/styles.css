@@ -389,3 +389,10 @@ details.chips summary{cursor:pointer;color:var(--text-2)}
   .chat-bubble.thinking span{animation:none;opacity:.7}
   .assistant-chip{transition:none}
 }
+
+/* assistant chat message formatting */
+.chat-bubble .chat-h{display:block;font-weight:700;color:var(--ink-900);margin:7px 0 2px}
+.chat-bubble.user .chat-h{color:#FFF}
+.chat-bubble .chat-li{display:block;padding-inline-start:14px;position:relative;margin:1px 0}
+.chat-bubble .chat-li::before{content:"•";position:absolute;inset-inline-start:2px;color:var(--accent-strong)}
+.chat-bubble code{background:rgba(14,22,40,.06);border-radius:4px;padding:1px 5px;font-size:12px;direction:ltr;display:inline-block}

@@ -25,7 +25,18 @@ const ASSISTANT_SUGGESTIONS_MANAGE = [
 ];
 
 function assistantNl2br(text) {
-  return esc(String(text || "")).replace(/\n/g, "<br>");
+  let html = esc(String(text || ""));
+  // light markdown rendering (escape first, then safe patterns only)
+  html = html.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+  const out = [];
+  for (const raw of html.split("\n")) {
+    const t = raw.replace(/\s+$/, "");
+    if (/^#{1,5}\s*\S/.test(t)) out.push(`<div class="chat-h">${t.replace(/^#{1,5}\s*/, "")}</div>`);
+    else if (/^\s*[-•]\s+\S/.test(t)) out.push(`<div class="chat-li">${t.replace(/^\s*[-•]\s+/, "")}</div>`);
+    else out.push(t);
+  }
+  return out.join("<br>");
 }
 
 function assistantScroll() {
