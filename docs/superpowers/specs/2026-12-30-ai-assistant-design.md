@@ -89,10 +89,14 @@
 | `list_order_types` | read | فهرست نوع‌های سفارش: شناسه، عنوان، `commission_percent`، `sla_hours`، فعال، و نرخ‌های کاربری (override) |
 | `get_order_settings` | read | تنظیمات فعلی سفارش‌ها (مثل `unpaidGraceMinutes`) |
 | `update_order_type_info` | low (خودکار) | ویرایش عنوان/توضیح/`sla_hours`/`sort_order` یک نوع سفارش؛ ثبت audit |
-| `set_order_type_commission` | confirm | تعیین `commission_percent` یک نوع سفارش (۰ تا ۱۰۰) |
-| `increase_all_commissions` | confirm | افزودن `delta` واحد درصد به `commission_percent` همهٔ نوع‌ها و همهٔ overrideهای غیرnull کاربران؛ محدود به بازهٔ ۰ تا ۱۰۰ |
+| `set_order_type_commission` | confirm | تعیین `commission_percent` یک نوع سفارش (۰ تا ۱۰۰؛ خارج از بازه رد می‌شود) |
+| `adjust_all_commissions` | confirm | افزودن `delta` واحد درصد (بین −۱۰۰ تا +۱۰۰؛ منفی یعنی کاهش) به `commission_percent` همهٔ نوع‌ها و همهٔ overrideهای غیرnull کاربران |
 
-- «افزایش نیم درصد» یعنی +۰٫۵ واحد درصد (percentage point) به هر نرخ؛ در پیش‌نمایش شفاف نشان داده می‌شود.
+- «افزایش نیم درصد» یعنی +۰٫۵ واحد درصد (percentage point) به هر نرخ؛ «کم کن» با همان ابزار و `delta` منفی است.
+  در پیش‌نمایش شفاف نشان داده می‌شود.
+- اگر با این `delta` هر نرخی از ۱۰۰ بیشتر یا از ۰ کمتر شود، **پیشنهاد ساخته نمی‌شود** و به مدیر/مدل پیام روشن
+  داده می‌شود که کدام نرخ سرریز می‌کند (هیچ clamp بی‌صدایی انجام نمی‌شود؛ یا کل تغییر با مقدار مجاز انجام
+  می‌شود یا اصلاً انجام نمی‌شود).
 - پورسانت هر سفارش هنگام «انجام شد» این‌طور حساب می‌شود:
   اولویت با `order_type_users.commission_percent` (اگر برای آن کاربر/نوع مقدار داشته باشد)، وگرنه
   `order_types.commission_percent`. پس «همهٔ پورسانت‌ها» یعنی هر دو دسته نرخ.
@@ -108,6 +112,10 @@
 - رابط کاربری کارت پیشنهاد را با دکمه‌های «تأیید و اعمال» و «لغو» نشان می‌دهد.
 - `apply`: در یک تراکنش، اعتبارسنجی مجدد (وضعیت pending، مالک، انقضا)، اجرا، `audit` با
   `action = assistant_<tool>` و `details` شامل `proposalId`، سپس `status=applied` و `applied_at`.
+- **تضمین «همان چیزی که تأیید شد اجرا می‌شود»:** `preview_json` snapshot دقیق ردیف‌های هدف و مقدار قدیم/جدید
+  را نگه می‌دارد. هنگام `apply` داخل همان تراکنش مقدار فعلی دیتابیس با snapshot مقایسه می‌شود؛ اگر هر ردیف هدف
+  بین پیش‌نمایش و تأیید تغییر کرده باشد، اعمال رد می‌شود (HTTP 409 با پیام روشن) و مدیر باید پیش‌نمایش تازه بگیرد.
+  مقادیر اعمال‌شده همان مقادیر snapshotted هستند، نه محاسبهٔ دوبارهٔ `delta` روی وضعیت جدید.
 - `cancel`: `status=cancelled`.
 - پیشنهاد منقضی/تکراری/متعلق به کاربر دیگر → خطای ۴۰۰/۴۰۴.
 
@@ -130,6 +138,9 @@ CREATE TABLE IF NOT EXISTS assistant_proposals (
   PRIMARY KEY (id),
   KEY idx_assistant_proposals_user_status (user_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO permissions (code, title, section) VALUES
+  ('assistant.use', 'استفاده از دستیار هوشمند', 'assistant');
 ```
 
 ### ۷.۵ رابط کاربری
