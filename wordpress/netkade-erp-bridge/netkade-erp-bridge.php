@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Netkade ERP Bridge
  * Description: پل سبک و بدون بار اضافه برای ارسال سفارش‌های گرویتی‌فرم (Gravity Forms) به ERP نتکده. ارسال وب‌هوک امضاشده (HMAC) پس از ثبت فرم و پرداخت موفق، همگام‌سازی درخواستی (Pull) با تأیید (Ack)، تلاش مجدد با WP-Cron و پاک‌سازی خودکار اطلاعات شخصی پس از مهلت تعیین‌شده و پس از تأیید ERP.
- * Version: 1.0.2
+ * Version: 1.0.3
  * Author: Netkade
  * Text Domain: netkade-erp-bridge
  * Requires PHP: 8.0
@@ -850,12 +850,7 @@ final class NK_ERP_Bridge {
 			return new WP_Error( 'nk_erp_no_form', 'فرم پیدا نشد.', array( 'status' => 404 ) );
 		}
 		$search = array(
-			'status'  => 'active',
-			'sorting' => array(
-				'key'        => 'date_created',
-				'direction'  => 'ASC',
-				'is_numeric' => false,
-			),
+			'status' => 'active',
 		);
 		if ( '' !== $after && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $after ) ) {
 			$search['start_date'] = $after . ' 00:00:00';
@@ -863,15 +858,20 @@ final class NK_ERP_Bridge {
 		if ( '' !== $before && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $before ) ) {
 			$search['end_date'] = $before . ' 23:59:59';
 		}
-		$total   = (int) GFAPI::count_entries( $form_id, $search );
-		$entries = GFAPI::get_entries(
-			$form_id,
-			$search,
-			array(
-				'offset'    => ( $page - 1 ) * $per_page,
-				'page_size' => $per_page,
-			)
+		// IMPORTANT: GFAPI::get_entries() signature is (form_id, search, $sorting, $paging).
+		// Passing the paging array in the $sorting slot silently drops offset/page_size and
+		// makes Gravity Forms return the same first page forever.
+		$sorting = array(
+			'key'        => 'date_created',
+			'direction'  => 'ASC',
+			'is_numeric' => false,
 		);
+		$paging  = array(
+			'offset'    => ( ( $page - 1 ) * $per_page ),
+			'page_size' => $per_page,
+		);
+		$total   = (int) GFAPI::count_entries( $form_id, $search );
+		$entries = GFAPI::get_entries( $form_id, $search, $sorting, $paging );
 		if ( ! is_array( $entries ) ) {
 			$entries = array();
 		}
@@ -886,6 +886,7 @@ final class NK_ERP_Bridge {
 				'page'     => $page,
 				'per_page' => $per_page,
 				'total'    => $total,
+				'has_more' => ( ( $page * $per_page ) < $total ),
 				'items'    => $items,
 			)
 		);
