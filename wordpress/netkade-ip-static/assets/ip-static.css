@@ -1,0 +1,1014 @@
+/**
+ * Netkade IP Static form — inline OTP + 4-step wizard styling.
+ * Scope: page /ip-static/ only (assets enqueued by netkade-ip-static plugin).
+ */
+
+.nk-ip-shell,
+#gform_wrapper_24 {
+	--nk-ip-brand: #1A80FF;
+	--nk-ip-brand-strong: #0F6BE0;
+	--nk-ip-brand-soft: #EEF6FF;
+	--nk-ip-ink: #0B1B33;
+	--nk-ip-muted: #5B6B84;
+	--nk-ip-line: #DCE5F2;
+	--nk-ip-amber: #FFC531;
+	--nk-ip-amber-soft: #FFF8E3;
+	--nk-ip-ok: #16875B;
+	--nk-ip-ok-soft: #EAF8F1;
+	--nk-ip-danger: #D64545;
+	--nk-ip-danger-soft: #FFF2F1;
+	--nk-ip-radius: 16px;
+	font-family: 'Vazirmatn', Tahoma, sans-serif;
+	direction: rtl;
+}
+
+/* ---------- trust strip + steps (injected before the form) ---------- */
+
+.nk-ip-shell {
+	max-width: 680px;
+	margin: 0 auto;
+}
+
+.nk-ip-trust {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 6px 18px;
+	margin: 0 0 14px;
+	padding: 0;
+	list-style: none;
+	font-size: 12.5px;
+	line-height: 1.8;
+	color: #44556E;
+}
+
+.nk-ip-trust li {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.nk-ip-trust svg {
+	width: 14px;
+	height: 14px;
+	flex: 0 0 auto;
+	color: var(--nk-ip-brand);
+}
+
+.nk-ip-trust a {
+	color: inherit;
+	text-decoration: none;
+	direction: ltr;
+	unicode-bidi: embed;
+	font-variant-numeric: tabular-nums;
+}
+
+.nk-ip-steps {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0 0 14px;
+	padding: 0;
+	list-style: none;
+}
+
+.nk-ip-step {
+	flex: 1 1 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--nk-ip-muted);
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.5;
+}
+
+.nk-ip-step-num {
+	width: 28px;
+	height: 28px;
+	border-radius: 50%;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	border: 1.5px solid #CBD8EA;
+	background: #FFFFFF;
+	color: var(--nk-ip-muted);
+	font-size: 12.5px;
+	font-weight: 700;
+	transition: background-color .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease;
+}
+
+.nk-ip-step-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.nk-ip-step.is-current {
+	color: var(--nk-ip-ink);
+}
+
+.nk-ip-step.is-current .nk-ip-step-num {
+	background: var(--nk-ip-brand);
+	border-color: var(--nk-ip-brand);
+	color: #FFFFFF;
+	box-shadow: 0 0 0 4px rgba(26, 128, 255, .13);
+}
+
+.nk-ip-step.is-done .nk-ip-step-num {
+	background: var(--nk-ip-ok-soft);
+	border-color: var(--nk-ip-ok);
+	color: var(--nk-ip-ok);
+}
+
+/* ---------- form card ---------- */
+
+#gform_wrapper_24 {
+	max-width: 680px !important;
+	margin: 0 auto 26px !important;
+	padding: 24px 22px 20px;
+	background: #FFFFFF;
+	border: 1px solid #E5ECF7;
+	border-radius: 18px;
+	box-shadow: 0 10px 30px rgba(11, 27, 51, .06);
+	color: var(--nk-ip-ink);
+	box-sizing: border-box;
+}
+
+#gform_wrapper_24 *,
+#gform_wrapper_24 *::before,
+#gform_wrapper_24 *::after {
+	box-sizing: border-box;
+}
+
+#gform_wrapper_24 .gform_body,
+#gform_wrapper_24 .gform_page,
+#gform_wrapper_24 .gform_page_fields {
+	margin: 0;
+	padding: 0;
+}
+
+#gform_wrapper_24 .gform_fields {
+	display: flex !important;
+	flex-direction: column;
+	gap: 0;
+	grid-template-columns: none !important;
+	row-gap: 0 !important;
+	column-gap: 0 !important;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+
+#gform_wrapper_24 .gfield {
+	width: 100% !important;
+	max-width: none !important;
+	grid-column: 1 / -1 !important;
+	margin: 0 0 18px !important;
+	padding: 0 !important;
+}
+
+#gform_wrapper_24 .gfield.gfield_error {
+	background: transparent !important;
+	border: 0 !important;
+	padding: 0 !important;
+}
+
+#gform_wrapper_24 .gfield > .gfield_label,
+#gform_wrapper_24 .gfield_label_before_complex {
+	display: block;
+	margin: 0 0 8px;
+	color: var(--nk-ip-ink);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.7;
+}
+
+#gform_wrapper_24 .gfield_contains_required > .gfield_label::after {
+	content: ' *';
+	color: var(--nk-ip-danger);
+	font-weight: 700;
+}
+
+#gform_wrapper_24 .gfield_required {
+	display: none !important;
+}
+
+#gform_wrapper_24 .gfield_description {
+	margin: 8px 0 0;
+	padding: 0;
+	color: var(--nk-ip-muted);
+	font-size: 12.5px;
+	line-height: 1.85;
+}
+
+#gform_wrapper_24 .ginput_container {
+	margin: 0;
+}
+
+#gform_wrapper_24 .ginput_container > input,
+#gform_wrapper_24 .ginput_container > select,
+#gform_wrapper_24 .ginput_container > textarea {
+	margin: 0;
+}
+
+/* ---------- inputs ---------- */
+
+#gform_wrapper_24 input[type="text"]:not(.gform-text-input-reset):not(.ginput_product_price):not(.ginput_total),
+#gform_wrapper_24 input[type="tel"],
+#gform_wrapper_24 input[type="number"],
+#gform_wrapper_24 input[type="email"],
+#gform_wrapper_24 select,
+#gform_wrapper_24 textarea {
+	width: 100%;
+	height: 48px;
+	padding: 0 14px;
+	margin: 0;
+	appearance: none;
+	-webkit-appearance: none;
+	background-color: #FFFFFF;
+	border: 1px solid var(--nk-ip-line);
+	border-radius: 12px;
+	box-shadow: none;
+	color: var(--nk-ip-ink);
+	font-family: inherit;
+	font-size: 16px;
+	font-weight: 500;
+	line-height: 1.5;
+	transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
+}
+
+#gform_wrapper_24 textarea {
+	height: auto;
+	min-height: 96px;
+	padding: 12px 14px;
+}
+
+#gform_wrapper_24 input::placeholder,
+#gform_wrapper_24 textarea::placeholder {
+	color: #93A1B7;
+	opacity: 1;
+}
+
+#gform_wrapper_24 input[type="text"]:focus,
+#gform_wrapper_24 input[type="tel"]:focus,
+#gform_wrapper_24 input[type="number"]:focus,
+#gform_wrapper_24 input[type="email"]:focus,
+#gform_wrapper_24 select:focus,
+#gform_wrapper_24 textarea:focus {
+	outline: none;
+	border-color: var(--nk-ip-brand);
+	box-shadow: 0 0 0 3px rgba(26, 128, 255, .16);
+}
+
+#gform_wrapper_24 select {
+	padding-inline-start: 14px;
+	padding-inline-end: 38px;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235B6B84' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: left 14px center;
+	background-size: 16px 16px;
+	cursor: pointer;
+}
+
+/* numeric inputs read naturally left-to-right */
+#gform_wrapper_24 #field_24_18 input,
+#gform_wrapper_24 #field_24_45 input,
+#gform_wrapper_24 #field_24_13 input,
+#gform_wrapper_24 #field_24_19 input,
+#gform_wrapper_24 #field_24_28 input,
+#gform_wrapper_24 #field_24_5 input {
+	direction: ltr;
+	text-align: left;
+	font-variant-numeric: tabular-nums;
+}
+
+#gform_wrapper_24 #field_24_19 input,
+#gform_wrapper_24 #field_24_5 input {
+	letter-spacing: .04em;
+}
+
+/* mobile inline OTP */
+
+#field_24_18 .nk-ip-phone-row,
+#field_24_45 .nk-ip-otp-row {
+	display: flex;
+	align-items: stretch;
+	gap: 10px;
+}
+
+#field_24_18 .nk-ip-phone-row > input,
+#field_24_45 .nk-ip-otp-row > input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.nk-ip-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	min-height: 48px;
+	padding: 0 14px;
+	border-radius: 12px;
+	border: 1px solid transparent;
+	font-family: inherit;
+	font-size: 13.5px;
+	font-weight: 700;
+	line-height: 1.5;
+	white-space: nowrap;
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+	transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .12s ease, box-shadow .16s ease;
+}
+
+.nk-ip-btn:active:not(:disabled) {
+	transform: translateY(1px);
+}
+
+.nk-ip-btn:focus-visible {
+	outline: 2px solid var(--nk-ip-brand);
+	outline-offset: 2px;
+}
+
+.nk-ip-btn:disabled {
+	opacity: .62;
+	cursor: default;
+}
+
+.nk-ip-btn[hidden] {
+	display: none !important;
+}
+
+#field_24_18 .nk-ip-phone-row > input[readonly] {
+	background: #F7FAFF;
+	color: #34465F;
+}
+
+.nk-ip-btn--soft {
+	background: var(--nk-ip-brand-soft);
+	border-color: #BFD9FF;
+	color: var(--nk-ip-brand-strong);
+	min-width: 132px;
+}
+
+.nk-ip-btn--verify {
+	background: var(--nk-ip-brand);
+	border-color: var(--nk-ip-brand);
+	color: #FFFFFF;
+	min-width: 108px;
+}
+
+.nk-ip-btn--primary {
+	background: var(--nk-ip-brand);
+	border-color: var(--nk-ip-brand);
+	color: #FFFFFF;
+	min-height: 48px;
+	padding: 0 20px;
+	font-size: 14.5px;
+}
+
+/* The OTP code field stays hidden until the visitor asks for a code, including
+   before JavaScript runs (no flash of an empty required-looking field). */
+#gform_wrapper_24 #field_24_45 {
+	display: none !important;
+}
+
+/* Must out-specify (or match) the hide rule above, which also carries
+   !important — hence the same two-id prefix plus the state class. */
+#gform_wrapper_24 #field_24_45.nk-ip-otp-open {
+	display: block !important;
+}
+
+#field_24_45 .nk-ip-otp-row > input {
+	font-size: 21px;
+	font-weight: 700;
+	letter-spacing: .32em;
+	text-align: center;
+	padding-inline-start: 24px;
+}
+
+.nk-ip-timer {
+	margin: 8px 2px 0;
+	color: var(--nk-ip-muted);
+	font-size: 12.5px;
+	line-height: 1.8;
+	font-variant-numeric: tabular-nums;
+}
+
+.nk-ip-status {
+	margin: 8px 2px 0;
+	font-size: 13px;
+	line-height: 1.85;
+	color: var(--nk-ip-muted);
+}
+
+.nk-ip-status:empty {
+	display: none;
+}
+
+.nk-ip-status.is-error {
+	color: var(--nk-ip-danger);
+}
+
+.nk-ip-status.is-ok {
+	color: var(--nk-ip-ok);
+}
+
+.nk-ip-verified {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 10px;
+	margin-top: 12px;
+	padding: 10px 12px;
+	background: var(--nk-ip-amber-soft);
+	border: 1px solid #F0DDA6;
+	border-radius: 12px;
+	color: #6B4E00;
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 1.7;
+}
+
+.nk-ip-verified[hidden] {
+	display: none !important;
+}
+
+.nk-ip-verified-text {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+}
+
+.nk-ip-verified-text svg {
+	width: 18px;
+	height: 18px;
+	flex: 0 0 auto;
+	color: #B8860B;
+}
+
+.nk-ip-verified-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-inline-start: auto;
+}
+
+.nk-ip-linkbtn {
+	background: transparent;
+	border: 0;
+	padding: 4px 6px;
+	color: var(--nk-ip-brand-strong);
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.6;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+	border-radius: 8px;
+}
+
+.nk-ip-linkbtn:focus-visible {
+	outline: 2px solid var(--nk-ip-brand);
+	outline-offset: 2px;
+}
+
+.nk-ip-advance {
+	min-height: 40px;
+	padding: 0 14px;
+	border-radius: 10px;
+	font-size: 13px;
+}
+
+.nk-ip-verified .nk-ip-advance[hidden] {
+	display: none;
+}
+
+/* choices as selectable cards */
+
+#gform_wrapper_24 .gfield--type-radio .gfield_radio {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+}
+
+#gform_wrapper_24 .gfield--type-radio .gchoice,
+#gform_wrapper_24 .gfield--type-checkbox .gchoice {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 0;
+	padding: 13px 14px;
+	background: #FFFFFF;
+	border: 1.5px solid var(--nk-ip-line);
+	border-radius: 12px;
+	cursor: pointer;
+	transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+}
+
+#gform_wrapper_24 .gfield--type-radio .gchoice input[type="radio"],
+#gform_wrapper_24 .gfield--type-checkbox .gchoice input[type="checkbox"] {
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	flex: 0 0 auto;
+	accent-color: var(--nk-ip-brand);
+	cursor: pointer;
+}
+
+#gform_wrapper_24 .gfield--type-radio .gchoice label,
+#gform_wrapper_24 .gfield--type-checkbox .gchoice label {
+	margin: 0;
+	color: var(--nk-ip-ink);
+	font-size: 14.5px;
+	font-weight: 500;
+	line-height: 1.7;
+	cursor: pointer;
+}
+
+#gform_wrapper_24 .gfield--type-radio .gchoice.is-selected,
+#gform_wrapper_24 .gfield--type-radio .gchoice:has(input:checked),
+#gform_wrapper_24 .gfield--type-checkbox .gchoice.is-selected,
+#gform_wrapper_24 .gfield--type-checkbox .gchoice:has(input:checked) {
+	border-color: var(--nk-ip-brand);
+	background: var(--nk-ip-brand-soft);
+	box-shadow: 0 0 0 1px var(--nk-ip-brand) inset;
+}
+
+#gform_wrapper_24 .gfield--type-checkbox > .gfield_label {
+	display: none;
+}
+
+#gform_wrapper_24 .gfield--type-checkbox .gfield_checkbox {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+}
+
+/* file upload */
+
+#gform_wrapper_24 .ginput_container_fileupload {
+	padding: 14px;
+	background: #F7FAFF;
+	border: 1.5px dashed #C8D9F0;
+	border-radius: 12px;
+}
+
+#gform_wrapper_24 input[type="file"] {
+	width: 100%;
+	color: var(--nk-ip-muted);
+	font-family: inherit;
+	font-size: 13.5px;
+	line-height: 1.8;
+}
+
+#gform_wrapper_24 input[type="file"]::file-selector-button {
+	margin-inline-end: 10px;
+	padding: 8px 14px;
+	background: var(--nk-ip-brand-soft);
+	border: 1px solid #BFD9FF;
+	border-radius: 10px;
+	color: var(--nk-ip-brand-strong);
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+#field_24_9 .ginput_container_fileupload::after {
+	content: 'فرمت مجاز: JPG یا PNG';
+	display: block;
+	margin-top: 8px;
+	color: var(--nk-ip-muted);
+	font-size: 12px;
+	line-height: 1.8;
+}
+
+#gform_wrapper_24 .validation_message {
+	margin: 8px 0 0;
+	padding: 0;
+	color: var(--nk-ip-danger);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 1.85;
+}
+
+/* ---------- HTML notes ---------- */
+
+#gform_wrapper_24 .gfield--type-html {
+	margin-bottom: 18px !important;
+}
+
+.nk-ip-note {
+	margin: 0 0 18px;
+	padding: 15px 16px;
+	background: #F8FBFF;
+	border: 1px solid var(--nk-ip-line);
+	border-radius: 14px;
+	color: #2B3B54;
+	font-size: 13.5px;
+	line-height: 1.95;
+}
+
+.nk-ip-note:last-child {
+	margin-bottom: 0;
+}
+
+.nk-ip-note > strong {
+	display: block;
+	margin-bottom: 5px;
+	color: var(--nk-ip-ink);
+	font-size: 14.5px;
+	font-weight: 800;
+	line-height: 1.7;
+}
+
+.nk-ip-note p {
+	margin: 0 0 8px;
+}
+
+.nk-ip-note p:last-child {
+	margin-bottom: 0;
+}
+
+.nk-ip-note ul {
+	margin: 6px 0 10px;
+	padding-inline-start: 20px;
+	list-style: disc;
+}
+
+.nk-ip-note li {
+	margin: 0 0 5px;
+}
+
+.nk-ip-note li:last-child {
+	margin-bottom: 0;
+}
+
+.nk-ip-note--warn {
+	background: #FFF9EC;
+	border-color: #F0DFB5;
+	color: #6B5212;
+}
+
+.nk-ip-note--warn > strong {
+	color: #5B4307;
+}
+
+.nk-ip-note--info {
+	background: #F2F8FF;
+	border-color: #D3E5FC;
+}
+
+.nk-ip-note--summary,
+.nk-ip-note--terms {
+	background: #F7FAFF;
+	border-color: #DCE8F8;
+}
+
+.nk-ip-note .nk-ip-warn {
+	margin: 12px 0 0;
+	padding: 10px 12px;
+	background: var(--nk-ip-danger-soft);
+	border: 1px solid #F5D3CF;
+	border-radius: 10px;
+	color: #8A1C14;
+	font-size: 13px;
+	line-height: 1.85;
+}
+
+.nk-ip-note .nk-ip-warn strong {
+	display: inline;
+	margin: 0;
+	color: #8A1C14;
+	font-size: 13px;
+	font-weight: 800;
+}
+
+/* ---------- payment summary (page 4) ---------- */
+
+#field_24_43 {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 15px 16px !important;
+	background: #F7FAFF;
+	border: 1px solid #E0EAF7;
+	border-radius: 14px;
+}
+
+#field_24_43 > .gfield_label {
+	margin: 0;
+	font-size: 14.5px;
+	font-weight: 700;
+}
+
+#field_24_43 .ginput_container_singleproduct {
+	display: inline-flex;
+	align-items: center;
+	margin: 0;
+}
+
+#field_24_43 .ginput_product_price_wrapper {
+	display: inline-flex;
+	align-items: center;
+	margin: 0;
+}
+
+#field_24_43 .ginput_product_price_label {
+	display: none;
+}
+
+#field_24_43 .ginput_product_price {
+	width: auto !important;
+	height: auto !important;
+	padding: 0 !important;
+	margin: 0 !important;
+	background: transparent !important;
+	border: 0 !important;
+	box-shadow: none !important;
+	color: var(--nk-ip-ink) !important;
+	font-family: inherit !important;
+	font-size: 16px !important;
+	font-weight: 800 !important;
+	line-height: 1.6 !important;
+	text-align: left;
+	direction: rtl;
+	pointer-events: none;
+}
+
+#field_24_20 {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	grid-template-rows: auto auto;
+	align-items: center;
+	column-gap: 12px;
+	padding: 16px 18px !important;
+	background: var(--nk-ip-ink);
+	border-radius: 14px;
+	color: #FFFFFF;
+}
+
+#field_24_20 > .gfield_label {
+	grid-column: 1;
+	grid-row: 1;
+	margin: 0;
+	color: #FFFFFF;
+	font-size: 14px;
+	font-weight: 700;
+	line-height: 1.7;
+}
+
+#field_24_20 > .gfield_label::after {
+	color: var(--nk-ip-amber);
+}
+
+#field_24_20 > .gfield_description {
+	grid-column: 1;
+	grid-row: 2;
+	margin: 2px 0 0;
+	color: #A9B8CE;
+	font-size: 12px;
+	line-height: 1.7;
+}
+
+#field_24_20 .ginput_container_total {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+	margin: 0;
+}
+
+#field_24_20 .ginput_total {
+	width: auto !important;
+	height: auto !important;
+	padding: 0 !important;
+	margin: 0 !important;
+	background: transparent !important;
+	border: 0 !important;
+	box-shadow: none !important;
+	color: var(--nk-ip-amber) !important;
+	font-family: inherit !important;
+	font-size: 22px !important;
+	font-weight: 800 !important;
+	line-height: 1.5 !important;
+	text-align: left;
+	direction: rtl;
+	pointer-events: none;
+}
+
+/* ---------- buttons / footer ---------- */
+
+#gform_wrapper_24 .gform_page_footer,
+#gform_wrapper_24 .gform_footer {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 6px 0 0;
+	padding: 16px 0 0;
+	border-top: 1px solid #EEF2F8;
+	clear: both;
+}
+
+#gform_wrapper_24 .gform_page_footer .gform_button,
+#gform_wrapper_24 .gform_page_footer .gform_next_button,
+#gform_wrapper_24 .gform_footer .gform_button {
+	flex: 1 1 auto;
+	width: auto;
+	min-height: 50px;
+	margin: 0;
+	padding: 0 20px;
+	background: var(--nk-ip-brand);
+	border: 1px solid var(--nk-ip-brand);
+	border-radius: 12px;
+	color: #FFFFFF;
+	font-family: inherit;
+	font-size: 15.5px;
+	font-weight: 700;
+	line-height: 1.5;
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+	transition: background-color .16s ease, border-color .16s ease, transform .12s ease, box-shadow .16s ease;
+}
+
+#gform_wrapper_24 .gform_page_footer .gform_button:active,
+#gform_wrapper_24 .gform_page_footer .gform_next_button:active,
+#gform_wrapper_24 .gform_footer .gform_button:active {
+	transform: translateY(1px);
+}
+
+#gform_wrapper_24 .gform_page_footer .gform_button:focus-visible,
+#gform_wrapper_24 .gform_page_footer .gform_next_button:focus-visible,
+#gform_wrapper_24 .gform_footer .gform_button:focus-visible {
+	outline: 2px solid var(--nk-ip-brand-strong);
+	outline-offset: 2px;
+}
+
+#gform_wrapper_24 .gform_page_footer .gform_previous_button,
+#gform_wrapper_24 .gform_footer .gform_previous_button {
+	flex: 0 0 auto;
+	width: auto;
+	min-height: 46px;
+	margin: 0;
+	padding: 0 16px;
+	background: transparent;
+	border: 1px solid var(--nk-ip-line);
+	border-radius: 12px;
+	color: var(--nk-ip-muted);
+	font-family: inherit;
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 1.5;
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+}
+
+#gform_wrapper_24 #gform_page_24_1 .gform_page_footer {
+	display: none !important;
+}
+
+/* Hidden OTP token field: the value is submitted but never shown to the visitor. */
+#gform_wrapper_24 #field_24_46 {
+	display: none !important;
+}
+
+#gform_wrapper_24 .gform_ajax_spinner {
+	display: none;
+}
+
+/* ---------- desktop hover (pointer devices only) ---------- */
+
+@media (hover: hover) and (pointer: fine) {
+	.nk-ip-btn--soft:hover:not(:disabled) {
+		background: #E3F0FF;
+		border-color: #9CC6FF;
+	}
+
+	.nk-ip-btn--verify:hover:not(:disabled),
+	.nk-ip-btn--primary:hover:not(:disabled) {
+		background: var(--nk-ip-brand-strong);
+		border-color: var(--nk-ip-brand-strong);
+	}
+
+	#gform_wrapper_24 .gform_page_footer .gform_button:hover,
+	#gform_wrapper_24 .gform_page_footer .gform_next_button:hover,
+	#gform_wrapper_24 .gform_footer .gform_button:hover {
+		background: var(--nk-ip-brand-strong);
+		border-color: var(--nk-ip-brand-strong);
+	}
+
+	#gform_wrapper_24 .gform_page_footer .gform_previous_button:hover,
+	#gform_wrapper_24 .gform_footer .gform_previous_button:hover {
+		background: #F5F8FD;
+		border-color: #C4D2E5;
+	}
+
+	#gform_wrapper_24 .gfield--type-radio .gchoice:hover,
+	#gform_wrapper_24 .gfield--type-checkbox .gchoice:hover {
+		border-color: #B7CEEE;
+		background: #FAFCFF;
+	}
+
+	#gform_wrapper_24 .gfield--type-radio .gchoice.is-selected:hover,
+	#gform_wrapper_24 .gfield--type-radio .gchoice:has(input:checked):hover,
+	#gform_wrapper_24 .gfield--type-checkbox .gchoice.is-selected:hover,
+	#gform_wrapper_24 .gfield--type-checkbox .gchoice:has(input:checked):hover {
+		border-color: var(--nk-ip-brand);
+		background: var(--nk-ip-brand-soft);
+	}
+
+	.nk-ip-linkbtn:hover {
+		color: #0A56B8;
+	}
+}
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 620px) {
+	.nk-ip-trust {
+		gap: 4px 12px;
+		font-size: 12px;
+	}
+
+	.nk-ip-step {
+		flex: 0 0 auto;
+	}
+
+	.nk-ip-step .nk-ip-step-label {
+		display: none;
+	}
+
+	.nk-ip-step.is-current {
+		flex: 1 1 auto;
+	}
+
+	.nk-ip-step.is-current .nk-ip-step-label {
+		display: inline;
+	}
+
+	#gform_wrapper_24 {
+		padding: 18px 14px 16px;
+		border-radius: 16px;
+	}
+
+	.nk-ip-note {
+		padding: 13px 13px;
+		font-size: 13px;
+	}
+}
+
+@media (max-width: 380px) {
+	#field_24_18 .nk-ip-phone-row,
+	#field_24_45 .nk-ip-otp-row {
+		gap: 8px;
+	}
+
+	.nk-ip-btn--soft {
+		min-width: 118px;
+		padding: 0 10px;
+		font-size: 13px;
+	}
+
+	.nk-ip-btn--verify {
+		min-width: 96px;
+		padding: 0 10px;
+		font-size: 13px;
+	}
+
+	#field_24_45 .nk-ip-otp-row > input {
+		letter-spacing: .22em;
+		font-size: 19px;
+		padding-inline-start: 16px;
+	}
+
+	.nk-ip-verified {
+		font-size: 13px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.nk-ip-shell *,
+	#gform_wrapper_24 * {
+		transition: none !important;
+		animation: none !important;
+		scroll-behavior: auto !important;
+	}
+}
