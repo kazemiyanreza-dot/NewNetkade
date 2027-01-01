@@ -475,7 +475,8 @@ router.post("/api/contractor-invoices/:id(\\d+)/approve", authRequired, requireP
     const invoice = await loadInvoice(conn, id);
     if (!invoice) throw notFound("فاکتور پیدا نشد.");
     if (invoice.status !== "pending") throw badRequest("فقط فاکتورهای در انتظار بررسی قابل تأیید هستند.");
-    const projectId = req.body.projectId !== undefined && req.body.projectId !== null && req.body.projectId !== ""
+    const hasProjectField = Object.prototype.hasOwnProperty.call(req.body || {}, "projectId");
+    const projectId = hasProjectField
       ? await validateProject(conn, req.body.projectId)
       : (invoice.project_id || null);
     await conn.execute("UPDATE contractor_invoices SET status = 'approved', project_id = ?, decided_by = ?, decided_at = NOW(), decision_note = ? WHERE id = ?", [projectId, req.user.id, note || null, id]);
@@ -583,7 +584,7 @@ router.post("/api/contractor/portal/invoices", authRequired, requirePerm("contra
   const result = await withTransaction((conn) => createInvoice(conn, {
     contractorId: contractor.id, actorId: req.user.id, title: req.body.title,
     notes: req.body.notes, invoiceDate: req.body.invoiceDate, items: req.body.items,
-    files: parseAttachmentPayload(req.body || {}), projectId: req.body.projectId
+    files: parseAttachmentPayload(req.body || {})
   }));
   res.status(201).json({ ok: true, ...result });
 }));
@@ -605,10 +606,6 @@ router.put("/api/contractor/portal/invoices/:id(\\d+)", authRequired, requirePer
     );
     if (items) await replaceItems(conn, id, items);
     await saveInvoiceAttachments(conn, id, req.user.id, req.body);
-    if (req.body.projectId !== undefined) {
-      const projectId = await validateProject(conn, req.body.projectId);
-      await conn.execute("UPDATE contractor_invoices SET project_id = ? WHERE id = ?", [projectId, id]);
-    }
     await addInvHistory(conn, id, req.user.id, "edited", { comment: "فاکتور توسط پیمانکار ویرایش شد" });
   });
   res.json({ ok: true });
