@@ -294,8 +294,8 @@ async function renderPaymentsTab(body) {
       <button class="btn ghost sm" type="button" id="payFilterClear">حذف فیلتر</button>
     </form>
     <div class="alert info">چک برگشتی و اسناد ابطال‌شده در مانده حساب و سود پروژه لحاظ نمی‌شوند. منفی قرمز یعنی ما به طرف حساب بدهکاریم.</div>
-    <div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>تاریخ</th><th>نوع</th><th>طرف حساب</th><th>پروژه</th><th>فاکتور</th><th>روش</th><th>دسته‌بندی</th><th>حساب</th><th>مبلغ</th><th>وضعیت چک</th><th>توضیحات</th><th>ثبت‌کننده</th>${canManage ? "<th>عملیات</th>" : ""}</tr></thead><tbody>`;
-  if (!rows.length) html += emptyRow(canManage ? 13 : 12, "سند مالی ثبت نشده است.");
+    <div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>تاریخ</th><th>نوع</th><th>طرف حساب</th><th>پروژه</th><th>فاکتور</th><th>روش</th><th>دسته‌بندی</th><th>حساب</th><th>مبلغ</th><th>وضعیت چک</th><th>توضیحات</th><th>ثبت‌کننده</th><th>پیوست</th>${canManage ? "<th>عملیات</th>" : ""}</tr></thead><tbody>`;
+  if (!rows.length) html += emptyRow(canManage ? 14 : 13, "سند مالی ثبت نشده است.");
   for (const p of rows) {
     const voided = Boolean(p.voided_at);
     html += `<tr>
@@ -309,6 +309,7 @@ async function renderPaymentsTab(body) {
       <td>${p.method === "cheque" ? (canManage && !voided ? `<select data-change="cheque-status" data-id="${p.id}">${opt("pending", "در انتظار وصول", p.cheque_status)}${opt("cashed", "وصول‌شده", p.cheque_status)}${opt("returned", "برگشتی", p.cheque_status)}</select>` : pill(LABELS.chequeStatus[p.cheque_status] || "—", LABELS.chequeClass[p.cheque_status])) : "—"}</td>
       <td class="wrap">${esc(p.description || "—")}${voided ? `<br><small class="muted">ابطال توسط ${esc(p.voided_by_name || "—")}</small>` : ""}</td>
       <td>${esc(p.created_by_name || "—")}</td>
+      <td><button class="btn sm ghost" data-action="payment-attachments" data-id="${p.id}">پیوست</button></td>
       ${canManage ? `<td>${!voided ? `<button class="btn sm danger" data-action="void-payment" data-id="${p.id}">ابطال سند</button>` : "—"}</td>` : ""}</tr>`;
   }
   html += `</tbody></table></div></div>`;
@@ -389,6 +390,17 @@ ACTIONS["void-payment"] = async (el) => {
 };
 ACTIONS["new-payment"] = (el) => openPaymentForm(el.dataset.dir || "in");
 
+ACTIONS["payment-attachments"] = (el) => openPaymentAttachments(Number(el.dataset.id));
+async function openPaymentAttachments(id) {
+  let list = [];
+  try { list = await GET(`/api/attachments?scope=payment&refId=${id}`); } catch (e) { return toast(e.message || "خطا در دریافت پیوست‌ها", "error"); }
+  const rows = (list || []).map((a) => `<div class="panel" style="padding:8px 14px;box-shadow:none;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <span>${esc(a.filename)} <small class="muted">(${faDigits(Math.round((a.size_bytes || 0) / 1024))} کیلوبایت)</small></span>
+      <a class="btn sm ghost" href="/api/attachments/${a.id}" target="_blank" rel="noopener">دانلود</a>
+    </div>`).join("");
+  openModal({ title: "پیوست‌های سند مالی", html: rows || `<div class="muted">پیوستی ثبت نشده است.</div>` });
+}
+
 async function openPaymentForm(direction, preset = {}) {
   let customers = [], persons = [], projects = [], invoices = [], categories = [], accounts = [];
   try {
@@ -420,6 +432,7 @@ async function openPaymentForm(direction, preset = {}) {
         <label class="field">تاریخ سررسید (شمسی) *${jInput("chequeDueDate", "")}</label>
         <label class="field">وضعیت چک<select name="chequeStatus">${opt("pending", "در انتظار وصول", "pending")}${opt("cashed", "وصول‌شده")}${opt("returned", "برگشتی")}</select></label>
       </div></div>
+      <label class="field wide">پیوست سند/فیش (اختیاری — حداکثر ۳ فایل تا ۲ مگابایت)<input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
     </div>
     <div class="alert warn" style="margin-top:10px">اسناد مالی پس از ثبت قابل ویرایش یا حذف نیستند؛ در صورت اشتباه می‌توانید سند را ابطال کنید (سند باقی می‌ماند) یا برای چک وضعیت «برگشتی» ثبت کنید.</div>`;
 
@@ -459,7 +472,7 @@ async function openPaymentForm(direction, preset = {}) {
       }
       sync();
     },
-    async onSubmit(fd) {
+    async onSubmit(fd, form) {
       const payload = {
         direction: fd.get("direction"), amount: Number(fd.get("amount")), method: fd.get("method"),
         paymentDate: fd.get("paymentDate"), description: fd.get("description"),
@@ -473,6 +486,8 @@ async function openPaymentForm(direction, preset = {}) {
       if (fd.get("method") === "cheque") {
         payload.chequeNumber = fd.get("chequeNumber"); payload.chequeDueDate = fd.get("chequeDueDate"); payload.chequeStatus = fd.get("chequeStatus") || "pending";
       }
+      const fileInput = form.querySelector("[name=attachmentFiles]");
+      payload.attachments = await prepareAttachments(fileInput ? fileInput.files : []);
       await POST("/api/payments", payload);
       closeModal(); toast(fd.get("direction") === "in" ? "دریافت ثبت شد." : "پرداخت ثبت شد.");
       if (state.page !== "finance") navigate("finance"); else { state.financeTab = "payments"; renderPage(); }
