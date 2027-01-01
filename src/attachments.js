@@ -1,5 +1,5 @@
 /**
- * In-database attachments (refund card-to-card receipts, finance vouchers, contractor documents).
+ * In-database attachments (refund card-to-card receipts, finance vouchers, contractor documents, payment vouchers).
  * Rules: max 3 files per (scope, ref_id), each <= 2MB, jpg/png/webp/pdf only.
  * The raw bytes are stored in the `attachments` table (LONGBLOB) so nothing lives on disk.
  */
@@ -13,7 +13,7 @@ const ALLOWED_MIME = {
   "image/webp": "webp",
   "application/pdf": "pdf"
 };
-const ALLOWED_SCOPES = ["order", "order_finance", "contractor_invoice"];
+const ALLOWED_SCOPES = ["order", "order_finance", "contractor_invoice", "payment"];
 
 function normalizeMime(mime, filename) {
   let m = String(mime || "").toLowerCase().trim();
