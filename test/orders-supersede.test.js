@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { isSupersedeCandidate, SUPERSEDE_WINDOW_HOURS, normalizePhone } = require("../src/orders/supersede");
+const { isSupersedeCandidate, SUPERSEDE_WINDOW_HOURS, normalizePhone, parseDbDate } = require("../src/orders/supersede");
 
 const formId = 24, phone = "09120000000";
 const now = new Date("2027-01-01T12:00:00Z");
@@ -34,4 +34,18 @@ test("normalizePhone converts +98/0098 and strips separators", () => {
   assert.strictEqual(normalizePhone("۰۹۱۲۰۰۰۰۰۰۰"), "09120000000");
   assert.strictEqual(normalizePhone("123"), "");
   assert.strictEqual(normalizePhone(""), "");
+});
+
+test("parseDbDate treats a bare DB datetime as Tehran wall-clock (not the process timezone)", () => {
+  // "2027-01-01 08:00:00" Tehran == "2027-01-01T04:30:00Z"
+  assert.strictEqual(parseDbDate("2027-01-01 08:00:00").toISOString(), "2027-01-01T04:30:00.000Z");
+  // explicit designators are respected
+  assert.strictEqual(parseDbDate("2027-01-01T08:00:00Z").toISOString(), "2027-01-01T08:00:00.000Z");
+});
+
+test("a freshly-created Tehran-timestamped unpaid order is superseded regardless of host TZ", () => {
+  // now = 09:30 Tehran; row created 08:00 Tehran (1.5h earlier) => candidate.
+  const now = new Date("2027-01-01T06:00:00Z");
+  const row = { external_form_id: 24, customer_phone: "09120000000", status: "unpaid_followup", payment_status: "unpaid", created_at: "2027-01-01 08:00:00" };
+  assert.strictEqual(isSupersedeCandidate(row, { formId, phone, now }), true);
 });

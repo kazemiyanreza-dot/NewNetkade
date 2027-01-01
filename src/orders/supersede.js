@@ -12,6 +12,17 @@ const SUPERSEDE_WINDOW_HOURS = 48;
 const FA = "۰۱۲۳۴۵۶۷۸۹";
 const AR = "٠١٢٣٤٥٦٧٨٩";
 
+/** Parse a DB datetime on the same basis as `now`: bare "YYYY-MM-DD HH:MM:SS" values are
+ *  Tehran wall-clock (the pool forces session tz +03:30), anything with an explicit
+ *  timezone designator is parsed as-is. Avoids the process-timezone trap. */
+function parseDbDate(value) {
+  if (value instanceof Date) return value;
+  const s = String(value == null ? "" : value).trim();
+  if (!s) return new Date(NaN);
+  if (/[zZ]$/.test(s) || /[+-]\d{2}:?\d{2}$/.test(s)) return new Date(s);
+  return new Date(`${s.replace(" ", "T")}+03:30`);
+}
+
 function toLatinDigits(value) {
   return String(value == null ? "" : value)
     .replace(/[۰-۹]/g, (d) => String(FA.indexOf(d)))
@@ -39,11 +50,11 @@ function isSupersedeCandidate(row, { formId, phone, now = new Date() }) {
   const a = normalizePhone(row.customer_phone);
   const b = normalizePhone(phone);
   if (!a || !b || a !== b) return false;
-  const created = new Date(row.created_at);
+  const created = parseDbDate(row.created_at);
   if (Number.isNaN(created.getTime())) return false;
   const ageMs = now.getTime() - created.getTime();
   if (ageMs < 0) return false;
   return ageMs <= SUPERSEDE_WINDOW_HOURS * 3600 * 1000;
 }
 
-module.exports = { SUPERSEDE_WINDOW_HOURS, normalizePhone, toLatinDigits, isSupersedeCandidate };
+module.exports = { SUPERSEDE_WINDOW_HOURS, normalizePhone, toLatinDigits, parseDbDate, isSupersedeCandidate };
