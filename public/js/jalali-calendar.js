@@ -41,8 +41,9 @@
   function render() {
     const g = JalaliMath.grid(view.jy, view.jm);
     const t = todayJ();
+    const lead = Number.isFinite(g.startWeekday) ? g.startWeekday : 0;
     let cells = "";
-    for (let i = 0; i < g.startWeekday; i++) cells += `<span class="jc-empty"></span>`;
+    for (let i = 0; i < lead; i++) cells += `<span class="jc-empty"></span>`;
     for (let d = 1; d <= g.days; d++) {
       const isToday = view.jy === t.jy && view.jm === t.jm && d === t.jd;
       cells += `<button type="button" class="jc-day${isToday ? " is-today" : ""}" data-day="${d}">${fa(d)}</button>`;
@@ -84,6 +85,7 @@
         let jy = view.jy;
         if (jm < 1) { jm = 12; jy -= 1; }
         if (jm > 12) { jm = 1; jy += 1; }
+        if (jy < 1200 || jy > 1600) return; // keep within the supported Jalali range
         view = { jy, jm };
         render(); place(inp);
         return;
