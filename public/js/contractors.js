@@ -286,15 +286,25 @@ function bindCItemRows(container) {
 }
 
 async function openContractorInvoiceForm({ contractorId = null, invoice = null } = {}) {
-  let contractors = [], items = [];
-  try { [contractors, items] = await Promise.all([GET("/api/contractors").then((d) => d.contractors || []), GET("/api/contractor-items").then((d) => d.items || [])]); } catch (_) { /* ignore */ }
+  let contractors = [], items = [], projects = [];
+  try {
+    let cRes, iRes;
+    [cRes, iRes, projects] = await Promise.all([
+      GET("/api/contractors").then((d) => d.contractors || []),
+      GET("/api/contractor-items").then((d) => d.items || []),
+      lookup("projects", true).catch(() => [])
+    ]);
+    contractors = cRes; items = iRes;
+  } catch (_) { /* ignore */ }
   let invoiceItems = [];
   if (invoice) { const d = await GET(`/api/contractor-invoices/${invoice.id}`); invoiceItems = d.items || []; }
   const cId = invoice ? invoice.contractor_id : contractorId;
+  const projId = invoice && invoice.project_id ? String(invoice.project_id) : "";
   const html = `<div class="form-grid">
       <label class="field">پیمانکار *<select name="contractorId" required ${invoice ? "disabled" : ""}>${opt("", "انتخاب پیمانکار", cId || "")}${contractors.map((c) => opt(c.id, c.title, cId || "")).join("")}</select></label>
       <label class="field">عنوان فاکتور (اختیاری)<input name="title" maxlength="190" value="${esc(invoice ? invoice.title || "" : "")}"></label>
       <label class="field">تاریخ فاکتور${jInput("invoiceDate", invoice ? invoice.invoice_date : todayStr())}</label>
+      <label class="field">پروژه (اختیاری — با تأیید، مبلغ در هزینهٔ پروژه حساب می‌شود)<select name="projectId">${opt("", "بدون پروژه", projId)}${(projects || []).map((p) => opt(p.id, `${p.title}${p.code ? ` (${p.code})` : ""}`, projId)).join("")}</select></label>
       <label class="field wide">یادداشت<textarea name="notes" maxlength="1000" rows="2">${esc(invoice ? invoice.notes || "" : "")}</textarea></label>
       ${invoice ? "" : `<label class="field wide">پیوست فاکتور (اختیاری — حداکثر ۳ فایل تا ۲ مگابایت)<input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>`}
     </div>
@@ -331,6 +341,7 @@ async function openContractorInvoiceForm({ contractorId = null, invoice = null }
         items: list
       };
       if (!payload.contractorId) throw new Error("پیمانکار را انتخاب کنید.");
+      payload.projectId = fd.get("projectId") ? Number(fd.get("projectId")) : null;
       const fileInput = form.querySelector("[name=attachmentFiles]");
       payload.attachments = await prepareAttachments(fileInput ? fileInput.files : []);
       if (invoice) await PUT(`/api/contractor-invoices/${invoice.id}`, payload);
@@ -347,6 +358,8 @@ async function openContractorInvoiceDetail(id) {
   const inv = data.invoice; const a = data.actions || {};
   const items = data.items || []; const history = data.history || []; const atts = data.attachments || [];
   const perms = { manage: a.canApprove || a.canPay || a.canSend };
+  let projects = [];
+  if (a.canApprove) projects = await lookup("projects", true).catch(() => []);
 
   const kv = [];
   const addKv = (l, v) => kv.push(`<div><b>${esc(l)}</b>${v}</div>`);
@@ -354,6 +367,7 @@ async function openContractorInvoiceDetail(id) {
   addKv("پیمانکار", esc(inv.contractor_title || "—"));
   addKv("نوع", esc(C_KIND[inv.kind] || inv.kind));
   addKv("وضعیت", cInvPill(inv.status));
+  if (inv.project_id) addKv("پروژه", esc(inv.project_title ? `${inv.project_title}` : `#${inv.project_id}`));
   addKv("عنوان", esc(inv.title || "—"));
   addKv("تاریخ فاکتور", inv.invoice_date ? faDate(inv.invoice_date) : "—");
   addKv("مبلغ کل", `<b>${money(inv.total)}</b>`);
@@ -371,6 +385,7 @@ async function openContractorInvoiceDetail(id) {
   if (a.canEdit || a.canSend) sections.push(`<div class="toolbar" style="margin-bottom:10px">${a.canEdit ? `<button type="button" class="btn ghost" data-cact="edit">ویرایش پیش‌نویس</button>` : ""}${a.canSend ? `<button type="button" class="btn primary" data-cact="send">ارسال برای بررسی</button>` : ""}</div>`);
   if (a.canApprove || a.canReject) sections.push(`<div class="panel" style="padding:14px;box-shadow:none;margin-bottom:12px">
       <div class="panel-head"><h4>بررسی و تصمیم مدیریت</h4><span>با تأیید، کل فاکتور به بدهی ما به پیمانکار تبدیل می‌شود و ردیف‌های کالا به انبار می‌روند</span></div>
+      <label class="field">پروژه (با تأیید، مبلغ در هزینهٔ پروژه حساب می‌شود)<select name="approveProjectId">${opt("", "بدون پروژه", inv.project_id ? String(inv.project_id) : "")}${(projects || []).map((p) => opt(p.id, `${p.title}${p.code ? ` (${p.code})` : ""}`, inv.project_id ? String(inv.project_id) : "")).join("")}</select></label>
       <label class="field">توضیح تصمیم (برای رد الزامی)<textarea name="decisionNote" maxlength="1000"></textarea></label>
       <div class="dialog-actions" style="justify-content:flex-start;margin-top:10px">
         ${a.canApprove ? `<button type="button" class="btn primary" data-cact="approve">تأیید فاکتور</button>` : ""}
@@ -402,7 +417,7 @@ async function openContractorInvoiceDetail(id) {
       }));
       bind("[data-cact=edit]", async () => { const d = await GET(`/api/contractor-invoices/${id}`); openContractorInvoiceForm({ invoice: d.invoice }); });
       bind("[data-cact=send]", async () => { await POST(`/api/contractor-invoices/${id}/send`); toast("فاکتور برای بررسی ارسال شد."); await refresh(); });
-      bind("[data-cact=approve]", async () => { const r = await POST(`/api/contractor-invoices/${id}/approve`, { note: val("decisionNote") }); toast(`فاکتور تأیید شد${r.warehousePosted ? ` و ${faDigits(r.warehousePosted)} ردیف کالا به انبار رفت` : ""}.`); await refresh(); });
+      bind("[data-cact=approve]", async () => { const pid = val("approveProjectId"); const r = await POST(`/api/contractor-invoices/${id}/approve`, { note: val("decisionNote"), projectId: pid ? Number(pid) : null }); toast(`فاکتور تأیید شد${r.warehousePosted ? ` و ${faDigits(r.warehousePosted)} ردیف کالا به انبار رفت` : ""}.`); await refresh(); });
       bind("[data-cact=reject]", async () => { const note = val("decisionNote"); if (note.length < 3) throw new Error("دلیل رد فاکتور را بنویسید."); await POST(`/api/contractor-invoices/${id}/reject`, { reason: note }); toast("فاکتور رد شد."); await refresh(); });
       bind("[data-cact=pay]", async () => { openContractorPayModal(id, Number(inv.total || 0)); });
     }

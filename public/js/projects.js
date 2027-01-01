@@ -403,7 +403,8 @@ async function renderProjectDetail(id) {
       <div class="mini-stat"><small>فروش پروژه (فاکتور صادرشده)</small><b>${money(s.invoice_total)}</b></div>
       <div class="mini-stat"><small>دریافتی پروژه</small><b class="balance-positive">${money(s.received_total)}</b></div>
       <div class="mini-stat"><small>پرداختی پروژه (خارج)</small><b>−${money(s.out_payments)}</b></div>
-      <div class="mini-stat"><small>سود پروژه (پس از بهای کالا)</small><b class="${s.profit >= 0 ? "balance-positive" : "balance-negative"}">${signedMoney(s.profit)}</b><small>بهای کالای فروش‌رفته: ${money(s.cogs)}</small></div>
+      <div class="mini-stat"><small>هزینهٔ پیمانکار/تأمین‌کننده (فاکتور تأییدشده)</small><b>−${money(s.contractor_cost || 0)}</b></div>
+      <div class="mini-stat"><small>سود پروژه (پس از بهای کالا و پیمانکار)</small><b class="${s.profit >= 0 ? "balance-positive" : "balance-negative"}">${signedMoney(s.profit)}</b><small>بهای کالای فروش‌رفته: ${money(s.cogs)} • هزینهٔ پیمانکار: ${money(s.contractor_cost || 0)}</small></div>
     </div>
     ${tabsHtml([["overview", "اطلاعات کلی"], ["customers", `مشتریان (${faDigits(d.customers.length)})`], ["team", `تیم (${faDigits(d.team.length)})`], ["tasks", `وظایف (${faDigits(d.tasks.length)})`], ["finance", "اسناد مالی"], ["history", "تاریخچه"], ["chat", `گفتگو و پیوست‌ها (${faDigits(d.messages.length)})`]]
       .map(([k, l]) => ({ label: l, active: tab === k, attrs: `data-action="proj-tab" data-tab="${k}"` })))}
