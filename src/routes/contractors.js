@@ -266,15 +266,20 @@ async function replaceItems(conn, invoiceId, items) {
   return subtotal;
 }
 
-async function createInvoice(conn, { contractorId, actorId, title, kind, notes, invoiceDate, items, files = [] }) {
+async function createInvoice(conn, { contractorId, actorId, title, kind, notes, invoiceDate, items, files = [], projectId = null }) {
   const [c] = await conn.execute("SELECT id, kind, person_id FROM contractors WHERE id = ? AND is_active = 1 LIMIT 1", [contractorId]);
   if (!c.length) throw badRequest("پیمانکار انتخاب‌شده پیدا نشد یا غیرفعال است.");
+  projectId = optionalInt(projectId, "پروژه");
+  if (projectId) {
+    const [p] = await conn.execute("SELECT id FROM projects WHERE id = ? LIMIT 1", [projectId]);
+    if (!p.length) throw badRequest("پروژه انتخاب‌شده پیدا نشد.");
+  }
   const normalized = normalizeItems(items);
   const derivedKind = kindOf(normalized);
   const [ins] = await conn.execute(
-    `INSERT INTO contractor_invoices (contractor_id, kind, status, title, notes, invoice_date, created_by)
-     VALUES (?, ?, 'draft', ?, ?, ?, ?)`,
-    [contractorId, derivedKind, clean(title, 190) || null, clean(notes, 1000) || null, /^\d{4}-\d{2}-\d{2}$/.test(String(invoiceDate || "")) ? invoiceDate : tehranToday(), actorId]
+    `INSERT INTO contractor_invoices (contractor_id, project_id, kind, status, title, notes, invoice_date, created_by)
+     VALUES (?, ?, ?, 'draft', ?, ?, ?, ?)`,
+    [contractorId, projectId || null, derivedKind, clean(title, 190) || null, clean(notes, 1000) || null, /^\d{4}-\d{2}-\d{2}$/.test(String(invoiceDate || "")) ? invoiceDate : tehranToday(), actorId]
   );
   const invoiceId = ins.insertId;
   await conn.execute("UPDATE contractor_invoices SET number = ? WHERE id = ?", [`CI-${String(invoiceId).padStart(6, "0")}`, invoiceId]);
@@ -296,9 +301,11 @@ async function saveInvoiceAttachments(conn, invoiceId, actorId, body) {
 async function loadInvoice(db, id) {
   const [rows] = await db.execute(
     `SELECT ci.*, c.title AS contractor_title, c.kind AS contractor_kind, c.person_id AS contractor_person_id, c.user_id AS contractor_user_id,
+       p.title AS project_title,
        dc.full_name AS decided_by_name, pc.full_name AS paid_by_name, cc.full_name AS created_by_name
      FROM contractor_invoices ci
      LEFT JOIN contractors c ON c.id = ci.contractor_id
+     LEFT JOIN projects p ON p.id = ci.project_id
      LEFT JOIN users dc ON dc.id = ci.decided_by
      LEFT JOIN users pc ON pc.id = ci.paid_by
      LEFT JOIN users cc ON cc.id = ci.created_by
@@ -306,6 +313,15 @@ async function loadInvoice(db, id) {
     [id]
   );
   return rows[0] || null;
+}
+
+/** Validate an optional project reference, returning its id or null. */
+async function validateProject(conn, raw) {
+  const id = optionalInt(raw, "پروژه");
+  if (!id) return null;
+  const [p] = await conn.execute("SELECT id FROM projects WHERE id = ? LIMIT 1", [id]);
+  if (!p.length) throw badRequest("پروژه انتخاب‌شده پیدا نشد.");
+  return id;
 }
 
 /* ------------------------------ invoice workflow (admin / finance) ------------------------------ */
@@ -335,7 +351,7 @@ router.get("/api/contractor-invoices", authRequired, requireAnyPerm(["contractor
   const pageCount = Math.max(1, Math.ceil(total / perPage));
   if (page > pageCount) page = pageCount;
   const [rows] = await pool.query(
-    `SELECT ci.id, ci.contractor_id, ci.number, ci.kind, ci.status, ci.title, ci.subtotal, ci.total, ci.invoice_date,
+    `SELECT ci.id, ci.contractor_id, ci.project_id, ci.number, ci.kind, ci.status, ci.title, ci.subtotal, ci.total, ci.invoice_date,
        ci.submitted_at, ci.decided_at, ci.paid_at, ci.created_at, c.title AS contractor_title,
        (SELECT COUNT(*) FROM contractor_invoice_items i WHERE i.invoice_id = ci.id) AS items_count
      FROM contractor_invoices ci LEFT JOIN contractors c ON c.id = ci.contractor_id
@@ -388,7 +404,7 @@ router.post("/api/contractor-invoices", authRequired, requirePerm("contractors.m
   const result = await withTransaction((conn) => createInvoice(conn, {
     contractorId, actorId: req.user.id, title: req.body.title, kind: req.body.kind,
     notes: req.body.notes, invoiceDate: req.body.invoiceDate, items: req.body.items,
-    files: parseAttachmentPayload(req.body || {})
+    files: parseAttachmentPayload(req.body || {}), projectId: req.body.projectId
   }));
   res.status(201).json({ ok: true, ...result });
 }));
@@ -411,6 +427,10 @@ router.put("/api/contractor-invoices/:id(\\d+)", authRequired, requirePerm("cont
       await addInvHistory(conn, id, req.user.id, "edited", { comment: "فاکتور ویرایش شد", meta: { total } });
     }
     await saveInvoiceAttachments(conn, id, req.user.id, req.body);
+    if (req.body.projectId !== undefined) {
+      const projectId = await validateProject(conn, req.body.projectId);
+      await conn.execute("UPDATE contractor_invoices SET project_id = ? WHERE id = ?", [projectId, id]);
+    }
     await audit(conn, req.user.id, "contractor_invoice_updated", "contractor_invoice", id, {});
   });
   res.json({ ok: true });
@@ -455,10 +475,13 @@ router.post("/api/contractor-invoices/:id(\\d+)/approve", authRequired, requireP
     const invoice = await loadInvoice(conn, id);
     if (!invoice) throw notFound("فاکتور پیدا نشد.");
     if (invoice.status !== "pending") throw badRequest("فقط فاکتورهای در انتظار بررسی قابل تأیید هستند.");
-    await conn.execute("UPDATE contractor_invoices SET status = 'approved', decided_by = ?, decided_at = NOW(), decision_note = ? WHERE id = ?", [req.user.id, note || null, id]);
+    const projectId = req.body.projectId !== undefined && req.body.projectId !== null && req.body.projectId !== ""
+      ? await validateProject(conn, req.body.projectId)
+      : (invoice.project_id || null);
+    await conn.execute("UPDATE contractor_invoices SET status = 'approved', project_id = ?, decided_by = ?, decided_at = NOW(), decision_note = ? WHERE id = ?", [projectId, req.user.id, note || null, id]);
     const count = await postWarehouse(conn, invoice, req.user.id);
-    await addInvHistory(conn, id, req.user.id, "approved", { fromStatus: "pending", toStatus: "approved", comment: note || "فاکتور تأیید شد (بدهی ما به پیمانکار)", meta: { warehouse_posted: count } });
-    await audit(conn, req.user.id, "contractor_invoice_approved", "contractor_invoice", id, { total: Number(invoice.total || 0), warehouse_posted: count });
+    await addInvHistory(conn, id, req.user.id, "approved", { fromStatus: "pending", toStatus: "approved", comment: note || "فاکتور تأیید شد (بدهی ما به پیمانکار)", meta: { warehouse_posted: count, project_id: projectId } });
+    await audit(conn, req.user.id, "contractor_invoice_approved", "contractor_invoice", id, { total: Number(invoice.total || 0), warehouse_posted: count, project_id: projectId });
     return count;
   });
   res.json({ ok: true, warehousePosted: posted });
@@ -538,7 +561,7 @@ router.get("/api/contractor/portal", authRequired, requirePerm("contractor.porta
     [contractor.id]
   );
   const [invoices] = await pool.execute(
-    `SELECT id, number, kind, status, title, total, invoice_date, submitted_at, decided_at, decision_note, paid_at, created_at
+    `SELECT id, number, kind, status, title, total, project_id, invoice_date, submitted_at, decided_at, decision_note, paid_at, created_at
      FROM contractor_invoices WHERE contractor_id = ? ORDER BY id DESC LIMIT 500`,
     [contractor.id]
   );
@@ -560,7 +583,7 @@ router.post("/api/contractor/portal/invoices", authRequired, requirePerm("contra
   const result = await withTransaction((conn) => createInvoice(conn, {
     contractorId: contractor.id, actorId: req.user.id, title: req.body.title,
     notes: req.body.notes, invoiceDate: req.body.invoiceDate, items: req.body.items,
-    files: parseAttachmentPayload(req.body || {})
+    files: parseAttachmentPayload(req.body || {}), projectId: req.body.projectId
   }));
   res.status(201).json({ ok: true, ...result });
 }));
@@ -582,6 +605,10 @@ router.put("/api/contractor/portal/invoices/:id(\\d+)", authRequired, requirePer
     );
     if (items) await replaceItems(conn, id, items);
     await saveInvoiceAttachments(conn, id, req.user.id, req.body);
+    if (req.body.projectId !== undefined) {
+      const projectId = await validateProject(conn, req.body.projectId);
+      await conn.execute("UPDATE contractor_invoices SET project_id = ? WHERE id = ?", [projectId, id]);
+    }
     await addInvHistory(conn, id, req.user.id, "edited", { comment: "فاکتور توسط پیمانکار ویرایش شد" });
   });
   res.json({ ok: true });
