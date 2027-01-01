@@ -27,6 +27,9 @@ async function assertAccess(db, user, scope, refId) {
       if (rows.length) return;
     }
   }
+  if (scope === "payment") {
+    if (canAny(user, ["finance.view", "finance.manage"])) return;
+  }
   throw forbidden("به این پیوست دسترسی ندارید.");
 }
 
@@ -68,7 +71,9 @@ function user_is_privileged(user, scope) {
   if (user.isAdmin) return true;
   if (scope === "order" || scope === "order_finance") return canAny(user, ["orders.finance", "orders.admin", "orders.manage"]);
   if (scope === "contractor_invoice") return canAny(user, ["contractors.manage"]);
+  if (scope === "payment") return canAny(user, ["finance.manage"]);
   return false;
 }
 
 module.exports = router;
+module.exports.assertAccess = assertAccess;
