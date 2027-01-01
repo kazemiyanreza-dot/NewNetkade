@@ -96,7 +96,8 @@ router.get("/api/projects", authRequired, asyncRoute(async (req, res) => {
        COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.project_id = p.id AND pay.direction = 'in' AND ${VALID_PAYMENT}), 0) AS received_total,
        COALESCE((SELECT SUM(sm.quantity * sm.unit_cost) FROM stock_movements sm
          JOIN invoices i ON i.id = sm.invoice_id AND i.doc_type = 'sales' AND i.status = 'issued'
-         WHERE sm.project_id = p.id AND sm.invoice_id IS NOT NULL AND sm.movement_type = 'out'), 0) AS cogs
+         WHERE sm.project_id = p.id AND sm.invoice_id IS NOT NULL AND sm.movement_type = 'out'), 0) AS cogs,
+       COALESCE((SELECT SUM(ci.total) FROM contractor_invoices ci WHERE ci.project_id = p.id AND ci.status IN ('approved','paid')), 0) AS contractor_cost
      FROM projects p
      LEFT JOIN users mu ON mu.id = p.manager_id
      LEFT JOIN users cu ON cu.id = p.created_by
@@ -121,6 +122,7 @@ router.get("/api/projects", authRequired, asyncRoute(async (req, res) => {
     const invoiceTotal = Number(r.invoice_total || 0);
     const outPayments = Number(r.out_payments || 0);
     const cogs = Number(r.cogs || 0);
+    const contractorCost = Number(r.contractor_cost || 0);
     return {
       ...r,
       latitude: r.latitude === null || r.latitude === undefined ? null : Number(r.latitude),
@@ -129,8 +131,9 @@ router.get("/api/projects", authRequired, asyncRoute(async (req, res) => {
       invoice_total: invoiceTotal,
       out_payments: outPayments,
       cogs,
+      contractor_cost: contractorCost,
       received_total: Number(r.received_total || 0),
-      profit: invoiceTotal - outPayments - cogs
+      profit: invoiceTotal - outPayments - cogs - contractorCost
     };
   }));
 }));
@@ -204,13 +207,15 @@ router.get("/api/projects/:id", authRequired, asyncRoute(async (req, res) => {
        COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.project_id = ? AND pay.direction = 'in' AND ${VALID_PAYMENT}), 0) AS received_total,
        COALESCE((SELECT SUM(sm.quantity * sm.unit_cost) FROM stock_movements sm
          JOIN invoices i ON i.id = sm.invoice_id AND i.doc_type = 'sales' AND i.status = 'issued'
-         WHERE sm.project_id = ? AND sm.invoice_id IS NOT NULL AND sm.movement_type = 'out'), 0) AS cogs`,
-    [id, id, id, id]
+         WHERE sm.project_id = ? AND sm.invoice_id IS NOT NULL AND sm.movement_type = 'out'), 0) AS cogs,
+       COALESCE((SELECT SUM(ci.total) FROM contractor_invoices ci WHERE ci.project_id = ? AND ci.status IN ('approved','paid')), 0) AS contractor_cost`,
+    [id, id, id, id, id]
   );
   const s = summaryRows[0];
   const invoiceTotal = Number(s.invoice_total || 0);
   const outPayments = Number(s.out_payments || 0);
   const cogs = Number(s.cogs || 0);
+  const contractorCost = Number(s.contractor_cost || 0);
   project.latitude = project.latitude === null || project.latitude === undefined ? null : Number(project.latitude);
   project.longitude = project.longitude === null || project.longitude === undefined ? null : Number(project.longitude);
   res.json({
@@ -231,8 +236,9 @@ router.get("/api/projects/:id", authRequired, asyncRoute(async (req, res) => {
     attachments,
     summary: {
       invoice_total: invoiceTotal, out_payments: outPayments, cogs,
+      contractor_cost: contractorCost,
       received_total: Number(s.received_total || 0),
-      profit: invoiceTotal - outPayments - cogs
+      profit: invoiceTotal - outPayments - cogs - contractorCost
     }
   });
 }));
