@@ -9,6 +9,7 @@ const { getPool, withTransaction } = require("../db");
 const { clean, parseJson, badRequest, addOrderHistory } = require("../helpers");
 const { faDigits, toLatinDigits } = require("../jalali");
 const { sendSms } = require("../sms");
+const { SUPERSEDE_WINDOW_HOURS, normalizePhone, isSupersedeCandidate } = require("./supersede");
 
 const DEFAULT_SETTINGS = {
   unpaidAutoSmsEnabled: true,
@@ -65,14 +66,6 @@ function slaDueFrom(hours) {
   const h = Number(hours);
   if (!Number.isFinite(h) || h <= 0) return null;
   return toTehranMysql(new Date(Date.now() + h * 3600 * 1000));
-}
-
-function normalizePhone(raw) {
-  let phone = toLatinDigits(String(raw ?? "")).replace(/[\s\-().]/g, "");
-  if (phone.startsWith("+98")) phone = `0${phone.slice(3)}`;
-  else if (phone.startsWith("0098")) phone = `0${phone.slice(4)}`;
-  else if (/^989\d{9}$/.test(phone)) phone = `0${phone.slice(2)}`;
-  return /^09\d{9}$/.test(phone) ? phone : "";
 }
 
 function hostOf(site) {
@@ -532,6 +525,39 @@ async function loadTypeRow(db, typeId) {
   return rows[0] || null;
 }
 
+/**
+ * Close stale, unpaid orders that the just-recorded paid order supersedes: same WP form
+ * and same customer mobile, created within the 48h window. Each closed order gets a
+ * `superseded` history entry. Runs inside the ingest transaction.
+ */
+async function supersedeStaleUnpaid(conn, { formId, phone, paidOrderId }) {
+  const normalized = normalizePhone(phone);
+  if (!normalized) return 0;
+  const cutoff = toTehranMysql(new Date(Date.now() - SUPERSEDE_WINDOW_HOURS * 3600 * 1000));
+  const [rows] = await conn.execute(
+    `SELECT id, external_form_id, customer_phone, status, payment_status, created_at
+       FROM service_orders
+      WHERE external_form_id = ? AND status = 'unpaid_followup' AND payment_status = 'unpaid'
+        AND created_at >= ?
+      FOR UPDATE`,
+    [formId, cutoff]
+  );
+  const now = new Date();
+  let n = 0;
+  for (const row of rows) {
+    if (Number(row.id) === Number(paidOrderId)) continue;
+    if (!isSupersedeCandidate(row, { formId, phone: normalized, now })) continue;
+    await conn.execute("UPDATE service_orders SET status = 'cancelled', followup_status = 'closed' WHERE id = ?", [row.id]);
+    await addOrderHistory(conn, row.id, null, "superseded", {
+      fromStatus: row.status, toStatus: "cancelled",
+      comment: "سفارش پرداخت‌نشدهٔ تکراری با ثبت پرداخت جدید بسته شد",
+      meta: { superseded_by: paidOrderId }
+    });
+    n += 1;
+  }
+  return n;
+}
+
 async function ingestBridgeItem(item, { via = "push" } = {}) {
   if (!item || typeof item !== "object") throw badRequest("دادهٔ سفارش نامعتبر است.");
   const formId = Number(item.form_id);
@@ -630,6 +656,7 @@ async function ingestBridgeItem(item, { via = "push" } = {}) {
           });
           if (nid) queued = true;
         }
+        await supersedeStaleUnpaid(conn, { formId, phone: customer.phone, paidOrderId: orderId });
       }
       return { orderId, created: true, status, paymentStatus: paid ? "paid" : "unpaid", orderTypeId: mappedTypeId, externalKey };
     }
@@ -712,6 +739,7 @@ async function ingestBridgeItem(item, { via = "push" } = {}) {
         });
         if (nid) queued = true;
       }
+      await supersedeStaleUnpaid(conn, { formId, phone: customerEff.phone || existing.customer_phone, paidOrderId: existing.id });
     }
     return {
       orderId: existing.id, created: false, status, paymentStatus, orderTypeId,
@@ -838,6 +866,7 @@ module.exports = {
   DEFAULT_SETTINGS, TEMPLATE_KEYS, SMS_EVENT_KEYS, FIELD_MAP_KEYS,
   toTehranMysql, slaDueFrom, normalizePhone, hostOf, faAmount, formatTemplate,
   getSetting, setSetting, getOrdersSettings, logBridge,
+  supersedeStaleUnpaid,
   autoDetectFieldMap, extractCustomer, ensureCustomer, queueOrderSms,
   alignFieldsToMeta,
   ingestBridgeItem, resyncFormOrders, kickNotifications, processNotifications, processAutoSms
