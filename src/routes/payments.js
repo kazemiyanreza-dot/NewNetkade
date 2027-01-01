@@ -5,6 +5,7 @@ const {
   parseDate, tehranToday, audit, addProjectHistory
 } = require("../helpers");
 const { authRequired, requireAnyPerm, requirePerm } = require("../access");
+const { parseAttachmentPayload, saveAttachments } = require("../attachments");
 
 const router = express.Router();
 const METHODS = ["cash", "card_to_card", "bank_deposit", "cheque", "online"];
@@ -179,7 +180,7 @@ router.post("/api/payments", authRequired, requirePerm("finance.manage"), asyncR
     if (inv[0].doc_type !== "sales" || inv[0].status !== "issued") throw badRequest("پرداخت فقط به فاکتور فروش صادرشده قابل اتصال است.");
     if (Number(inv[0].customer_id) !== Number(customerId)) throw badRequest("فاکتور انتخاب‌شده متعلق به این مشتری نیست.");
   }
-  const id = await withTransaction(async (conn) => {
+  const created = await withTransaction(async (conn) => {
     const [result] = await conn.execute(
       `INSERT INTO payments (direction, customer_id, person_id, project_id, invoice_id, amount, method, category_id, account_id,
          payment_date, description, cheque_number, cheque_due_date, cheque_status, created_by)
@@ -194,9 +195,13 @@ router.post("/api/payments", authRequired, requirePerm("finance.manage"), asyncR
         payment_id: result.insertId, direction, amount, method, customer_id: customerId, person_id: personId, invoice_id: invoiceId
       });
     }
-    return result.insertId;
+    const attachments = await saveAttachments(conn, {
+      scope: "payment", refId: result.insertId, kind: "voucher", createdBy: req.user.id,
+      files: parseAttachmentPayload(req.body || {})
+    });
+    return { id: result.insertId, attachments };
   });
-  res.status(201).json({ id });
+  res.status(201).json(created);
 }));
 
 router.patch("/api/payments/:id/cheque", authRequired, requirePerm("finance.manage"), asyncRoute(async (req, res) => {
