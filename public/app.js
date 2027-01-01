@@ -486,6 +486,8 @@ function bindShell() {
     else if (digits.length > 4) el.value = `${digits.slice(0, 4)}/${digits.slice(4)}`;
     else el.value = digits;
   });
+  // Calendar icon + Shamsi picker on every [data-jdate] field (pages, modals, dynamic rows).
+  if (window.JalaliCalendar) window.JalaliCalendar.attach();
 }
 
 async function boot() {

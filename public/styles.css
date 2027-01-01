@@ -396,3 +396,42 @@ details.chips summary{cursor:pointer;color:var(--text-2)}
 .chat-bubble .chat-li{display:block;padding-inline-start:14px;position:relative;margin:1px 0}
 .chat-bubble .chat-li::before{content:"•";position:absolute;inset-inline-start:2px;color:var(--accent-strong)}
 .chat-bubble code{background:rgba(14,22,40,.06);border-radius:4px;padding:1px 5px;font-size:12px;direction:ltr;display:inline-block}
+
+/* ------------------------------ Jalali date picker ------------------------------ */
+.jdate-cal{
+  border:1px solid var(--line);background:var(--surface-2);color:var(--text-2);
+  border-radius:var(--radius-xs);width:30px;height:30px;margin-inline-start:6px;padding:0;
+  vertical-align:middle;cursor:pointer;position:relative;flex:0 0 auto;
+  transition:background-color .15s ease,border-color .15s ease,color .15s ease;
+}
+.jdate-cal::before{content:"";position:absolute;inset:7px 6px;border:1.6px solid currentColor;border-radius:3px;border-top-width:4px}
+.jdate-cal:hover{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink)}
+.jdate-pop{
+  position:fixed;z-index:1200;width:268px;box-sizing:border-box;padding:10px;
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius);
+  box-shadow:var(--shadow-lg);direction:rtl;user-select:none;
+}
+.jdate-pop .jc-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.jdate-pop .jc-title{font-weight:700;font-size:13px;color:var(--ink-900)}
+.jdate-pop .jc-nav{
+  border:1px solid var(--line);background:var(--surface-2);color:var(--text-2);
+  width:28px;height:28px;border-radius:var(--radius-xs);font-size:16px;line-height:1;cursor:pointer;
+}
+.jdate-pop .jc-nav:hover{background:var(--accent-soft);border-color:var(--accent)}
+.jdate-pop .jc-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.jdate-pop .jc-week{margin-bottom:2px}
+.jdate-pop .jc-wd{text-align:center;font-size:11px;color:var(--muted);font-weight:600;padding:2px 0}
+.jdate-pop .jc-day{
+  border:0;background:transparent;color:var(--text);border-radius:var(--radius-xs);
+  height:30px;font-size:12px;cursor:pointer;font-family:inherit;
+}
+.jdate-pop .jc-day:hover{background:var(--accent-soft);color:var(--accent-ink)}
+.jdate-pop .jc-day.is-today{outline:1.5px solid var(--accent);font-weight:700}
+.jdate-pop .jc-empty{height:30px}
+.jdate-pop .jc-foot{margin-top:8px;text-align:center}
+.jdate-pop .jc-today{
+  border:1px solid var(--line);background:var(--surface-2);color:var(--text-2);
+  border-radius:999px;padding:5px 14px;font-size:12px;cursor:pointer;font-family:inherit;
+}
+.jdate-pop .jc-today:hover{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink)}
+@media (max-width:560px){ .jdate-pop{width:min(268px,calc(100vw - 16px))} }
