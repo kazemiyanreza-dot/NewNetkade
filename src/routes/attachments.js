@@ -1,6 +1,6 @@
 /**
  * Attachment access: list / download / delete for the generic in-DB `attachments` table.
- * Scopes: order, order_finance, contractor_invoice.
+ * Scopes: order, order_finance, contractor_invoice, payment.
  */
 const express = require("express");
 const { getPool } = require("../db");
