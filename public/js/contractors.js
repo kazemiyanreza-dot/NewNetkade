@@ -296,6 +296,7 @@ async function openContractorInvoiceForm({ contractorId = null, invoice = null }
       <label class="field">عنوان فاکتور (اختیاری)<input name="title" maxlength="190" value="${esc(invoice ? invoice.title || "" : "")}"></label>
       <label class="field">تاریخ فاکتور${jInput("invoiceDate", invoice ? invoice.invoice_date : todayStr())}</label>
       <label class="field wide">یادداشت<textarea name="notes" maxlength="1000" rows="2">${esc(invoice ? invoice.notes || "" : "")}</textarea></label>
+      ${invoice ? "" : `<label class="field wide">پیوست فاکتور (اختیاری — حداکثر ۳ فایل تا ۲ مگابایت)<input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>`}
     </div>
     <div class="alert info" style="margin:10px 0">ردیف‌های فاکتور را وارد کنید. اگر قلمی را از «اقلام مجاز» صدور کنید، قیمت پیش‌فرض به‌طور خودکار پر می‌شود. کالاهایی که به کالای انبار متصل‌اند، با تأیید فاکتور به انبار وارد می‌شوند.</div>
     <div id="ciItems">${(invoiceItems.length ? invoiceItems : [{}]).map((it) => cItemRowHtml(it)).join("")}</div>
@@ -319,7 +320,7 @@ async function openContractorInvoiceForm({ contractorId = null, invoice = null }
         pick.value = "";
       });
     },
-    async onSubmit(fd) {
+    async onSubmit(fd, form) {
       const list = readCItems($("#ciItems"));
       if (!list.length) throw new Error("حداقل یک ردیف معتبر وارد کنید.");
       const payload = {
@@ -330,6 +331,8 @@ async function openContractorInvoiceForm({ contractorId = null, invoice = null }
         items: list
       };
       if (!payload.contractorId) throw new Error("پیمانکار را انتخاب کنید.");
+      const fileInput = form.querySelector("[name=attachmentFiles]");
+      payload.attachments = await prepareAttachments(fileInput ? fileInput.files : []);
       if (invoice) await PUT(`/api/contractor-invoices/${invoice.id}`, payload);
       else await POST("/api/contractor-invoices", payload);
       closeModal(); toast("فاکتور ذخیره شد."); await renderPage();
@@ -485,6 +488,7 @@ async function openPortalInvoiceForm(existing) {
       <label class="field">عنوان فاکتور (اختیاری)<input name="title" maxlength="190" value="${esc(existing ? existing.title || "" : "")}"></label>
       <label class="field">تاریخ فاکتور${jInput("invoiceDate", existing ? existing.invoice_date : todayStr())}</label>
       <label class="field wide">یادداشت<textarea name="notes" maxlength="1000" rows="2">${esc(existing ? existing.notes || "" : "")}</textarea></label>
+      ${existing ? "" : `<label class="field wide">پیوست فاکتور (اختیاری — حداکثر ۳ فایل تا ۲ مگابایت)<input type="file" name="attachmentFiles" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>`}
     </div>
     <div id="ciItems">${(invoiceItems.length ? invoiceItems : [{}]).map((it) => cItemRowHtml(it)).join("")}</div>
     <div class="toolbar" style="margin-top:4px">
@@ -507,10 +511,12 @@ async function openPortalInvoiceForm(existing) {
         pick.value = "";
       });
     },
-    async onSubmit(fd) {
+    async onSubmit(fd, form) {
       const list = readCItems($("#ciItems"));
       if (!list.length) throw new Error("حداقل یک ردیف معتبر وارد کنید.");
       const payload = { title: String(fd.get("title") || "").trim(), notes: String(fd.get("notes") || "").trim(), invoiceDate: String(fd.get("invoiceDate") || ""), items: list };
+      const fileInput = form.querySelector("[name=attachmentFiles]");
+      payload.attachments = await prepareAttachments(fileInput ? fileInput.files : []);
       if (existing) await PUT(`/api/contractor/portal/invoices/${existing.id}`, payload);
       else await POST("/api/contractor/portal/invoices", payload);
       closeModal(); toast("فاکتور ذخیره شد."); await renderPage();

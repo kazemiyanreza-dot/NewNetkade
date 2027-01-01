@@ -14,7 +14,7 @@ const {
   tehranToday, parseJson, audit, boolInt
 } = require("../helpers");
 const { authRequired, requirePerm, requireAnyPerm, can, canAny } = require("../access");
-const { saveAttachments, listAttachments } = require("../attachments");
+const { saveAttachments, listAttachments, parseAttachmentPayload } = require("../attachments");
 
 const router = express.Router();
 
@@ -266,7 +266,7 @@ async function replaceItems(conn, invoiceId, items) {
   return subtotal;
 }
 
-async function createInvoice(conn, { contractorId, actorId, title, kind, notes, invoiceDate, items }) {
+async function createInvoice(conn, { contractorId, actorId, title, kind, notes, invoiceDate, items, files = [] }) {
   const [c] = await conn.execute("SELECT id, kind, person_id FROM contractors WHERE id = ? AND is_active = 1 LIMIT 1", [contractorId]);
   if (!c.length) throw badRequest("پیمانکار انتخاب‌شده پیدا نشد یا غیرفعال است.");
   const normalized = normalizeItems(items);
@@ -279,8 +279,18 @@ async function createInvoice(conn, { contractorId, actorId, title, kind, notes, 
   const invoiceId = ins.insertId;
   await conn.execute("UPDATE contractor_invoices SET number = ? WHERE id = ?", [`CI-${String(invoiceId).padStart(6, "0")}`, invoiceId]);
   const total = await replaceItems(conn, invoiceId, normalized);
+  if (files.length) {
+    await saveAttachments(conn, { scope: "contractor_invoice", refId: invoiceId, kind: "invoice", createdBy: actorId, files });
+  }
   await addInvHistory(conn, invoiceId, actorId, "created", { toStatus: "draft", comment: "فاکتور ایجاد شد", meta: { total } });
   return { invoiceId, total };
+}
+
+/** Persist any newly uploaded invoice attachments onto an existing invoice (edit path). */
+async function saveInvoiceAttachments(conn, invoiceId, actorId, body) {
+  const files = parseAttachmentPayload(body || {});
+  if (!files.length) return;
+  await saveAttachments(conn, { scope: "contractor_invoice", refId: invoiceId, kind: "invoice", createdBy: actorId, files });
 }
 
 async function loadInvoice(db, id) {
@@ -377,7 +387,8 @@ router.post("/api/contractor-invoices", authRequired, requirePerm("contractors.m
   const contractorId = positiveInt(req.body.contractorId, "پیمانکار");
   const result = await withTransaction((conn) => createInvoice(conn, {
     contractorId, actorId: req.user.id, title: req.body.title, kind: req.body.kind,
-    notes: req.body.notes, invoiceDate: req.body.invoiceDate, items: req.body.items
+    notes: req.body.notes, invoiceDate: req.body.invoiceDate, items: req.body.items,
+    files: parseAttachmentPayload(req.body || {})
   }));
   res.status(201).json({ ok: true, ...result });
 }));
@@ -399,6 +410,7 @@ router.put("/api/contractor-invoices/:id(\\d+)", authRequired, requirePerm("cont
       const total = await replaceItems(conn, id, items);
       await addInvHistory(conn, id, req.user.id, "edited", { comment: "فاکتور ویرایش شد", meta: { total } });
     }
+    await saveInvoiceAttachments(conn, id, req.user.id, req.body);
     await audit(conn, req.user.id, "contractor_invoice_updated", "contractor_invoice", id, {});
   });
   res.json({ ok: true });
@@ -547,7 +559,8 @@ router.post("/api/contractor/portal/invoices", authRequired, requirePerm("contra
   const contractor = await portalContractor(pool, req.user);
   const result = await withTransaction((conn) => createInvoice(conn, {
     contractorId: contractor.id, actorId: req.user.id, title: req.body.title,
-    notes: req.body.notes, invoiceDate: req.body.invoiceDate, items: req.body.items
+    notes: req.body.notes, invoiceDate: req.body.invoiceDate, items: req.body.items,
+    files: parseAttachmentPayload(req.body || {})
   }));
   res.status(201).json({ ok: true, ...result });
 }));
@@ -568,6 +581,7 @@ router.put("/api/contractor/portal/invoices/:id(\\d+)", authRequired, requirePer
        /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.invoiceDate || "")) ? req.body.invoiceDate : invoice.invoice_date, id]
     );
     if (items) await replaceItems(conn, id, items);
+    await saveInvoiceAttachments(conn, id, req.user.id, req.body);
     await addInvHistory(conn, id, req.user.id, "edited", { comment: "فاکتور توسط پیمانکار ویرایش شد" });
   });
   res.json({ ok: true });
